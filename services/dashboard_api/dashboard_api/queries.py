@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from zuvo_common.models import Conversation, Customer, Message, Tenant, WhatsAppNumber, Worker
+from zuvo_common.models import Conversation, ConversationHandover, Customer, Message, Tenant, WhatsAppNumber, Worker
 from zuvo_common.security import Principal
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -91,7 +91,14 @@ async def feed(
     worker_rows = (await s.execute(workers_stmt)).all()
 
     today_counts = dict(
-        (await s.execute(select(Message.worker_id, func.count()).where(Message.created_at >= today).group_by(Message.worker_id))).all()
+        (
+            await s.execute(
+                select(Conversation.worker_id, func.count(Message.id))
+                .join(Conversation, Conversation.id == Message.conversation_id)
+                .where(Message.created_at >= today)
+                .group_by(Conversation.worker_id)
+            )
+        ).all()
     )
     active_convs = dict(
         (
@@ -119,8 +126,10 @@ async def feed(
             }
         )
 
+    all_workers = {str(w.id): w.display_name for w in (await s.execute(select(Worker))).scalars().all()}
     msg_stmt = (
-        select(Message, Worker, WhatsAppNumber, Customer)
+        select(Message, Worker, WhatsAppNumber, Customer, Conversation)
+        .join(Conversation, Conversation.id == Message.conversation_id)
         .join(Worker, Worker.id == Message.worker_id)
         .join(WhatsAppNumber, WhatsAppNumber.id == Message.whatsapp_number_id)
         .join(Customer, Customer.id == Message.customer_id)
@@ -130,9 +139,9 @@ async def feed(
     )
     scope = []
     if principal.is_worker:
-        scope.append(Message.worker_id == principal.worker_id)
-    if worker_id:  # G6 worker isolation
-        scope.append(Message.worker_id == worker_id)
+        scope.append(Conversation.worker_id == principal.worker_id)
+    if worker_id:  # G6 worker isolation (follows current assignment)
+        scope.append(Conversation.worker_id == worker_id)
     if customer_id:  # G6 customer 360
         scope.append(Message.customer_id == customer_id)
     elif customer_phone:
@@ -141,11 +150,17 @@ async def feed(
         msg_stmt = msg_stmt.where(and_(*scope))
 
     items = []
-    for m, w, n, c in (await s.execute(msg_stmt)).all():
+    conv_ids: set[str] = set()
+    for m, w, n, c, conv in (await s.execute(msg_stmt)).all():
+        conv_ids.add(str(conv.id))
         inbound = m.direction == "INBOUND"
         items.append(
             {
                 "id": m.id,
+                "conversation_id": str(conv.id),
+                "whatsapp_number_id": str(n.id),
+                "assigned_worker_id": str(conv.worker_id),
+                "assigned_worker_name": all_workers.get(str(conv.worker_id), w.display_name),
                 "wamid": m.wamid,
                 "direction": m.direction,
                 "sender_phone": c.phone if inbound else n.display_phone_number,
@@ -167,10 +182,43 @@ async def feed(
             }
         )
 
-    metric_scope = [Message.worker_id == principal.worker_id] if principal.is_worker else []
+    handovers = []
+    if conv_ids:
+        h_rows = (
+            await s.execute(
+                select(ConversationHandover)
+                .where(ConversationHandover.conversation_id.in_(list(conv_ids)))
+                .order_by(ConversationHandover.created_at)
+            )
+        ).scalars().all()
+        handovers = [
+            {
+                "id": h.id,
+                "conversation_id": h.conversation_id,
+                "lead_id": h.lead_id,
+                "from_worker_id": h.from_worker_id,
+                "from_worker_name": all_workers.get(str(h.from_worker_id), "Admin") if h.from_worker_id else "Admin",
+                "to_worker_id": h.to_worker_id,
+                "to_worker_name": all_workers.get(str(h.to_worker_id), "Salesperson"),
+                "note": h.note,
+                "wa_notified": h.wa_notified,
+                "read_at": h.read_at.isoformat() if h.read_at else None,
+                "created_at": h.created_at.isoformat() if h.created_at else None,
+            }
+            for h in h_rows
+        ]
+
+    metric_scope = [Conversation.worker_id == principal.worker_id] if principal.is_worker else []
 
     async def _count(*conds) -> int:
-        return (await s.scalar(select(func.count(Message.id)).where(*metric_scope, *conds))) or 0
+        q = select(func.count(Message.id)).join(Conversation, Conversation.id == Message.conversation_id)
+        return (await s.scalar(q.where(*metric_scope, *conds))) or 0
+
+    cust_count_q = select(func.count(Customer.id))
+    if principal.is_worker:
+        cust_count_q = cust_count_q.where(
+            Customer.id.in_(select(Conversation.customer_id).where(Conversation.worker_id == principal.worker_id))
+        )
 
     metrics = {
         "tenant_id": principal.tenant_id,
@@ -179,13 +227,14 @@ async def feed(
         "total_inbound": await _count(Message.direction == "INBOUND", Message.created_at >= today),
         "total_outbound": await _count(Message.direction == "OUTBOUND", Message.created_at >= today),
         "active_workers_count": len(workers),
-        "active_customers_count": (await s.scalar(select(func.count(Customer.id)))) or 0,
+        "active_customers_count": (await s.scalar(cust_count_q)) or 0,
         "pending_approvals_count": await _count(or_(Message.ai_status == "NEEDS_REVIEW", Message.ai_status == "AI_PENDING")),
     }
     return {
         "metrics": metrics,
         "workers": workers,
         "messages": items,
+        "handovers": handovers,
         "filter_applied": {
             "worker_id": worker_id,
             "customer_id": customer_id,

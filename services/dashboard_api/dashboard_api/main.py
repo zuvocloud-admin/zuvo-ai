@@ -23,7 +23,7 @@ from zuvo_common.logging import get_logger, install_access_log_redaction
 from zuvo_common.phone import normalize_phone
 from zuvo_common.security import Principal, issue_token
 from zuvo_common.settings import Settings, get_settings
-from zuvo_common.models import Tenant, WhatsAppNumber, Worker
+from zuvo_common.models import Conversation, Customer, Tenant, WhatsAppNumber, Worker
 from zuvo_common.tenancy import NumberStatus, ResolvedLine, Role, TenantRouting, worker_uuid
 from zuvo_common.web import current_principal, enforce_tenant
 
@@ -221,7 +221,22 @@ def create_app(settings: Optional[Settings] = None, bus: Optional[EventBus] = No
         if not line:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "tenant has no active line")
         if principal.is_worker and line.worker_id != principal.worker_id:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "workers may only send from their own line")
+            # Allow a salesperson to reply on the customer's original WhatsApp line when the conversation is assigned to them.
+            from sqlalchemy import select
+            async with tenant_session(sm, principal.tenant_id) as s:
+                assigned = (
+                    await s.execute(
+                        select(Conversation.id)
+                        .join(Customer, Customer.id == Conversation.customer_id)
+                        .where(
+                            Conversation.whatsapp_number_id == line.whatsapp_number_id,
+                            Customer.phone == recipient,
+                            Conversation.worker_id == principal.worker_id,
+                        )
+                    )
+                ).first()
+            if not assigned:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "workers may only send from their own line or assigned conversations")
 
         env = outbound_envelope(principal.tenant_id, line, recipient, body.message_text, requested_by=principal.subject, sent_by="human")
         request_id = env.payload["request_id"]

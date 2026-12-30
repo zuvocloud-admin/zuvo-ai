@@ -210,7 +210,7 @@ class OutboundRequestPayload(BaseModel):
     text: str
     requested_by: str
     approved: bool = True
-    sent_by: Literal["human", "agent", "followup", "system"] = "human"
+    sent_by: Literal["human", "agent", "followup", "system", "staff_alert"] = "human"
     template: Optional["TemplateSpec"] = None
     lead_id: Optional[str] = None
     agent_run_id: Optional[str] = None

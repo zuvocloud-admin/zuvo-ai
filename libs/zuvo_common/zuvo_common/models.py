@@ -462,3 +462,18 @@ class AiUsageDaily(Base):
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     cost_inr: Mapped[Decimal] = mapped_column(Numeric(12, 4), default=Decimal("0"))
+
+
+class ConversationHandover(Base):
+    __tablename__ = "conversation_handovers"
+    id: Mapped[str] = _id()
+    tenant_id: Mapped[str] = _tenant()
+    conversation_id: Mapped[str] = mapped_column(UUIDStr, ForeignKey("conversations.id"), index=True)
+    lead_id: Mapped[Optional[str]] = mapped_column(UUIDStr, ForeignKey("leads.id"))
+    from_worker_id: Mapped[Optional[str]] = mapped_column(UUIDStr, ForeignKey("workers.id"))
+    to_worker_id: Mapped[str] = mapped_column(UUIDStr, ForeignKey("workers.id"), index=True)
+    actor: Mapped[str] = mapped_column(String(128))
+    note: Mapped[str] = mapped_column(Text, default="")
+    wa_notified: Mapped[bool] = mapped_column(Boolean, default=False)
+    read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()

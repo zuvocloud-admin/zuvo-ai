@@ -205,6 +205,11 @@ class Persister:
 
     async def on_outbound(self, env: Envelope) -> None:
         p = OutboundSentPayload.model_validate(env.payload)
+        if p.sent_by == "staff_alert":
+            # Internal staff handover notifications are tracked in outbound_messages / conversation_handovers;
+            # never pollute customer inbox/conversations with staff alerts.
+            log.info("skipping inbox persist for staff_alert", extra={"ctx": {"request_id": p.request_id, "state": p.state}})
+            return
         line = self.routing.line_by_id(p.whatsapp_number_id)
         if not line or line.tenant_id != env.tenant_id:
             raise PermanentError("outbound line does not belong to tenant")

@@ -29,6 +29,10 @@ export interface WorkerSummary {
 
 export interface DashboardMessageItem {
   id: string;
+  conversation_id?: string;
+  whatsapp_number_id?: string;
+  assigned_worker_id?: string | null;
+  assigned_worker_name?: string | null;
   wamid: string;
   direction: 'INBOUND' | 'OUTBOUND';
   sender_phone: string;
@@ -60,10 +64,54 @@ export interface DashboardMetrics {
   pending_approvals_count: number;
 }
 
+export interface ConversationHandoverItem {
+  id: string;
+  conversation_id: string;
+  lead_id: string | null;
+  from_worker_id: string | null;
+  from_worker_name: string;
+  to_worker_id: string;
+  to_worker_name: string;
+  note: string;
+  wa_notified: boolean;
+  read_at: string | null;
+  created_at: string | null;
+}
+
+export interface HandoverNotificationItem extends ConversationHandoverItem {
+  customer_id: string;
+  customer_name: string;
+  customer_phone: string;
+}
+
+export interface HandoverNotificationsResponse {
+  unread: number;
+  items: HandoverNotificationItem[];
+}
+
+export interface AssignableWorker {
+  id: string;
+  name: string;
+  role: 'OWNER' | 'MANAGER' | 'SALES_WORKER' | string;
+  whatsapp_phone: string | null;
+}
+
+export interface AssignConversationResponse {
+  status: string;
+  handover_id: string;
+  conversation_id: string;
+  lead_id: string | null;
+  assigned_worker_id: string;
+  assigned_worker_name: string;
+  note: string;
+  wa_status: string;
+}
+
 export interface DashboardFeedResponse {
   metrics: DashboardMetrics;
   workers: WorkerSummary[];
   messages: DashboardMessageItem[];
+  handovers?: ConversationHandoverItem[];
   filter_applied: {
     worker_id: string | null;
     customer_id: string | null;

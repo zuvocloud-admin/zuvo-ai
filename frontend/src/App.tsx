@@ -12,6 +12,7 @@ import {
 import {
   fetchApprovals,
   fetchHealth,
+  fetchNotifications,
   fetchSettingsConfig,
   fetchTenants,
   getSession,
@@ -77,6 +78,7 @@ const Shell: React.FC<{ session: Session; onSession: (s: Session) => void; onLog
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [tenantName, setTenantName] = useState('');
   const [pending, setPending] = useState<number | null>(null);
+  const [unreadHandovers, setUnreadHandovers] = useState<number>(0);
   const [workers, setWorkers] = useState<WorkerRef[]>([]);
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
@@ -117,6 +119,16 @@ const Shell: React.FC<{ session: Session; onSession: (s: Session) => void; onLog
     const t = setTimeout(refreshPending, ticks.approval ? 300 : 0);
     return () => clearTimeout(t);
   }, [ticks.approval, refreshPending]);
+
+  const refreshUnreadHandovers = useCallback(() => {
+    fetchNotifications(true)
+      .then((r) => setUnreadHandovers(r.unread))
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    const t = setTimeout(refreshUnreadHandovers, ticks.lead ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [ticks.lead, refreshUnreadHandovers]);
 
   const onSwitchTenant = async (tenantId: string) => {
     if (tenantId === session.tenant_id) return;
@@ -169,6 +181,11 @@ const Shell: React.FC<{ session: Session; onSession: (s: Session) => void; onLog
                     {pending}
                   </span>
                 )}
+                {t.id === 'inbox' && unreadHandovers > 0 && (
+                  <span className="ml-0.5 inline-flex min-w-[20px] items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold leading-5 text-white">
+                    {unreadHandovers}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -183,7 +200,14 @@ const Shell: React.FC<{ session: Session; onSession: (s: Session) => void; onLog
         {switchError && <ErrorBox message={`Could not switch business: ${switchError}`} />}
 
         {tab === 'today' && <TodayView tick={any} onOpenTab={setTab} />}
-        {tab === 'inbox' && <InboxView messageTick={ticks.message} />}
+        {tab === 'inbox' && (
+          <InboxView
+            messageTick={ticks.message}
+            leadTick={ticks.lead}
+            canManage={canManage}
+            onNotificationsChange={setUnreadHandovers}
+          />
+        )}
         {tab === 'leads' && <LeadsView tick={ticks.lead + ticks.visit} canManage={canManage} workers={workers} />}
         {tab === 'visits' && <VisitsView tick={ticks.visit + ticks.lead} />}
         {tab === 'followups' && <FollowupsView tick={ticks.lead + ticks.visit + ticks.approval} />}

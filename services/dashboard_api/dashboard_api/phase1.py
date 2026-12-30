@@ -23,9 +23,9 @@ from zuvo_common.events import ApprovalDecidedPayload, Envelope, TemplateSpec, T
 from zuvo_common.learning import edit_distance
 from zuvo_common.logging import get_logger
 from zuvo_common.metrics import compute_day
-from zuvo_common.models import (AgentRun, Approval, AutonomyStat, Campaign, Conversation, Customer, FollowupTask, LearnedExample,
+from zuvo_common.models import (AgentRun, Approval, AutonomyStat, Campaign, Conversation, ConversationHandover, Customer, FollowupTask, LearnedExample,
                                 Lead, LeadEvent, Membership, Message, MetricsDaily, PriceItem, PriceList, Tenant, User, VisitPlan,
-                                Worker)
+                                WhatsAppNumber, Worker)
 from zuvo_common.onboarding import import_pricing
 from zuvo_common.outbound import outbound_envelope
 from zuvo_common.outbox import Outbox
@@ -34,7 +34,7 @@ from zuvo_common.phone import normalize_phone
 from zuvo_common.pricing import blocking_errors, diff_price_rows, parse_pricing_csv
 from zuvo_common.security import Principal, issue_token
 from zuvo_common.settings import Settings
-from zuvo_common.tenancy import Role, TenantRouting
+from zuvo_common.tenancy import NumberStatus, ResolvedLine, Role, TenantRouting
 from zuvo_common.web import current_principal
 
 log = get_logger("dashboard-api")
@@ -81,6 +81,12 @@ class PricingUpload(BaseModel):
     csv_text: str = Field(min_length=1, max_length=2_000_000)
     source_file: str = Field("dashboard-upload.csv", max_length=255)
     dry_run: bool = True
+
+
+class AssignConversation(BaseModel):
+    worker_id: str
+    note: Optional[str] = Field(None, max_length=1000)
+    notify_whatsapp: bool = True
 
 
 # ------------------------------------------------------------------ helpers
@@ -619,6 +625,250 @@ def build_router(settings: Settings, sm: async_sessionmaker[AsyncSession], bus: 
             await write_audit(s, principal.tenant_id, "LEARNED_EXAMPLE_TOGGLED", principal.subject, "learned_example", e.id,
                               {"active": e.active, "task": e.task, "topic": e.topic})
             return {"id": e.id, "active": e.active}
+
+    # --------------------------------------------- conversation handovers
+    async def _worker_phone_map(tenant_id: str) -> dict[str, str]:
+        async with sm() as s:
+            rows = (
+                await s.execute(
+                    select(Membership.worker_id, User.phone_number)
+                    .join(User, User.id == Membership.user_id)
+                    .where(
+                        Membership.tenant_id == tenant_id,
+                        Membership.worker_id.is_not(None),
+                        User.phone_number.is_not(None),
+                    )
+                )
+            ).all()
+            return {str(wid): phone for wid, phone in rows if wid and phone}
+
+    @r.get("/handovers/workers")
+    async def assignable_workers(principal: Principal = Depends(current_principal)):
+        _require(principal, Role.OWNER, Role.MANAGER)
+        user_phones = await _worker_phone_map(principal.tenant_id)
+        async with tenant_session(sm, principal.tenant_id) as s:
+            workers = (
+                await s.execute(select(Worker).where(Worker.is_active.is_(True)).order_by(Worker.display_name))
+            ).scalars().all()
+            return [
+                {
+                    "id": str(w.id),
+                    "name": w.display_name,
+                    "role": w.role,
+                    "whatsapp_phone": user_phones.get(str(w.id)) or w.whatsapp_phone,
+                }
+                for w in workers
+            ]
+
+    @r.post("/conversations/{conversation_id}/assign")
+    async def assign_conversation(
+        conversation_id: str,
+        body: AssignConversation,
+        principal: Principal = Depends(current_principal),
+    ):
+        _require(principal, Role.OWNER, Role.MANAGER)
+        cid = _uuid(conversation_id, "conversation id")
+        target_wid = _uuid(body.worker_id, "worker id")
+        note_clean = (body.note or "").strip() or "Please handle this customer."
+        wa_status = "skipped_disabled"
+        cust_id: Optional[str] = None
+        lead_id: Optional[str] = None
+        handover_id = str(uuid.uuid4())
+        target_name = ""
+        user_phones = await _worker_phone_map(principal.tenant_id)
+
+        async with outbox.session(principal.tenant_id) as s:
+            conv = (
+                await s.execute(select(Conversation).where(Conversation.id == cid).with_for_update())
+            ).scalar_one_or_none()
+            if not conv:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found")
+            target = await s.get(Worker, target_wid)
+            if not target or not target.is_active:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "unknown or inactive worker")
+            target_name = target.display_name
+            old_wid = str(conv.worker_id)
+            cust = await s.get(Customer, conv.customer_id)
+            cust_id = str(conv.customer_id)
+            conv.worker_id = str(target.id)
+
+            # Keep latest open/active lead in sync with conversation ownership
+            lead = (
+                await s.execute(
+                    select(Lead)
+                    .where(Lead.customer_id == conv.customer_id)
+                    .order_by(desc(Lead.updated_at))
+                    .with_for_update()
+                )
+            ).scalars().first()
+            if lead is not None:
+                lead_id = str(lead.id)
+                if lead.assigned_worker_id != str(target.id):
+                    await L.add_event(
+                        s, principal.tenant_id, lead.id, "assigned", principal.subject,
+                        from_value=lead.assigned_worker_id, to_value=str(target.id),
+                        details={"note": note_clean, "conversation_id": cid},
+                    )
+                    lead.assigned_worker_id = str(target.id)
+                    lead.updated_at = datetime.now(timezone.utc)
+
+            from_worker = await s.get(Worker, principal.worker_id) if principal.worker_id else await s.get(Worker, old_wid)
+            from_name = from_worker.display_name if from_worker else principal.subject
+
+            # Optional WhatsApp alert to salesperson's phone (sent_by="staff_alert" keeps inbox clean)
+            should_wa = False
+            alert_line: Optional[ResolvedLine] = None
+            alert_phone: Optional[str] = None
+            if body.notify_whatsapp:
+                raw_alert_phone = user_phones.get(str(target.id)) or target.whatsapp_phone
+                if not raw_alert_phone:
+                    wa_status = "skipped_no_phone"
+                else:
+                    try:
+                        alert_phone = normalize_phone(raw_alert_phone)
+                    except ValueError:
+                        wa_status = "skipped_invalid_phone"
+                    if alert_phone:
+                        alert_line = routing.line_by_id(str(conv.whatsapp_number_id))
+                        if not alert_line or alert_line.tenant_id != principal.tenant_id:
+                            row = (
+                                await s.execute(
+                                    select(WhatsAppNumber, Worker, Tenant)
+                                    .join(Worker, Worker.id == WhatsAppNumber.worker_id)
+                                    .join(Tenant, Tenant.id == WhatsAppNumber.tenant_id)
+                                    .where(
+                                        WhatsAppNumber.id == conv.whatsapp_number_id,
+                                        WhatsAppNumber.status == "ACTIVE",
+                                    )
+                                )
+                            ).first()
+                            if row:
+                                n_row, w_row, t_row = row
+                                alert_line = ResolvedLine(
+                                    tenant_id=str(t_row.id),
+                                    tenant_slug=t_row.slug,
+                                    tenant_name=t_row.name,
+                                    skill_file=f"tenants/{t_row.slug}/config.yaml",
+                                    worker_key=w_row.worker_key,
+                                    worker_id=str(w_row.id),
+                                    worker_name=w_row.display_name,
+                                    role=Role(w_row.role),
+                                    whatsapp_number_id=str(n_row.id),
+                                    meta_phone_number_id=n_row.meta_phone_number_id,
+                                    whatsapp_number=n_row.display_phone_number,
+                                    status=NumberStatus(n_row.status),
+                                )
+                        if alert_line:
+                            should_wa = True
+                        else:
+                            wa_status = "skipped_no_line"
+
+            handover = ConversationHandover(
+                id=handover_id,
+                tenant_id=principal.tenant_id,
+                conversation_id=cid,
+                lead_id=lead_id,
+                from_worker_id=principal.worker_id or old_wid,
+                to_worker_id=str(target.id),
+                actor=principal.subject,
+                note=note_clean,
+                wa_notified=should_wa,
+            )
+            s.add(handover)
+            await write_audit(
+                s, principal.tenant_id, "CONVERSATION_ASSIGNED", principal.subject, "conversation", cid,
+                {"from_worker_id": old_wid, "to_worker_id": str(target.id), "to_worker_name": target_name,
+                 "note": note_clean, "wa_notify": should_wa, "handover_id": handover_id},
+            )
+            if should_wa and alert_line and alert_phone:
+                cust_label = (cust.display_name or cust.account_name or cust.phone) if cust else "Customer"
+                cust_phone = f"+{cust.phone}" if cust else ""
+                alert_text = (
+                    f"Handover from {from_name}\n"
+                    f"Customer: {cust_label} {cust_phone}\n"
+                    f"Note: {note_clean}\n"
+                    f"Open inbox: https://www.zuvoone.in/#inbox"
+                )
+                env = outbound_envelope(
+                    principal.tenant_id,
+                    alert_line,
+                    alert_phone,
+                    alert_text,
+                    requested_by=principal.subject,
+                    sent_by="staff_alert",
+                    request_key=f"handover:{handover_id}",
+                    lead_id=lead_id,
+                )
+                await outbox.add(s, Topics.OUTBOUND_REQUESTED, env)
+                wa_status = "queued"
+
+        await _publish_lead(lead_id or cid, "ASSIGNED", "conversation_assigned", principal, cust_id)
+        return {
+            "status": "assigned",
+            "handover_id": handover_id,
+            "conversation_id": cid,
+            "lead_id": lead_id,
+            "assigned_worker_id": target_wid,
+            "assigned_worker_name": target_name,
+            "note": note_clean,
+            "wa_status": wa_status,
+        }
+
+    @r.get("/notifications")
+    async def list_notifications(
+        unread_only: bool = Query(False),
+        principal: Principal = Depends(current_principal),
+    ):
+        async with tenant_session(sm, principal.tenant_id) as s:
+            workers_map = {str(w.id): w.display_name for w in (await s.execute(select(Worker))).scalars().all()}
+            stmt = (
+                select(ConversationHandover, Conversation, Customer)
+                .join(Conversation, Conversation.id == ConversationHandover.conversation_id)
+                .join(Customer, Customer.id == Conversation.customer_id)
+                .order_by(desc(ConversationHandover.created_at))
+                .limit(50)
+            )
+            if principal.worker_id:
+                stmt = stmt.where(ConversationHandover.to_worker_id == principal.worker_id)
+            elif principal.is_worker:
+                return {"unread": 0, "items": []}
+            if unread_only:
+                stmt = stmt.where(ConversationHandover.read_at.is_(None))
+            rows = (await s.execute(stmt)).all()
+            items = [
+                {
+                    "id": str(h.id),
+                    "conversation_id": str(h.conversation_id),
+                    "lead_id": str(h.lead_id) if h.lead_id else None,
+                    "customer_id": str(c.id),
+                    "customer_name": c.display_name or c.account_name or c.phone,
+                    "customer_phone": c.phone,
+                    "from_worker_name": workers_map.get(str(h.from_worker_id), "Admin") if h.from_worker_id else "Admin",
+                    "to_worker_name": workers_map.get(str(h.to_worker_id), "Salesperson"),
+                    "note": h.note,
+                    "wa_notified": h.wa_notified,
+                    "read_at": _iso(h.read_at),
+                    "created_at": _iso(h.created_at),
+                }
+                for h, _, c in rows
+            ]
+            unread = sum(1 for item in items if not item["read_at"])
+            return {"unread": unread, "items": items}
+
+    @r.post("/notifications/{handover_id}/read")
+    async def mark_notification_read(handover_id: str, principal: Principal = Depends(current_principal)):
+        hid = _uuid(handover_id, "notification id")
+        async with tenant_session(sm, principal.tenant_id) as s:
+            h = (
+                await s.execute(select(ConversationHandover).where(ConversationHandover.id == hid).with_for_update())
+            ).scalar_one_or_none()
+            if not h:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "notification not found")
+            if principal.is_worker and str(h.to_worker_id) != principal.worker_id:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "not your notification")
+            if not h.read_at:
+                h.read_at = datetime.now(timezone.utc)
+            return {"id": str(h.id), "read_at": _iso(h.read_at)}
 
     # ------------------------------------------------------------- settings
     @r.get("/settings/config")

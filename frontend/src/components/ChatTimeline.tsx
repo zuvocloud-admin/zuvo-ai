@@ -1,11 +1,15 @@
 import React from 'react';
-import { CheckCheck, Copy, Check, MessagesSquare, Smartphone } from 'lucide-react';
-import { DashboardMessageItem } from '../types';
+import { CheckCheck, Copy, Check, MessagesSquare, Smartphone, UserPlus, Bell } from 'lucide-react';
+import { ConversationHandoverItem, DashboardMessageItem } from '../types';
 import { avatarTone, initialsOf } from './ConversationsList';
 
 interface ChatTimelineProps {
   messages: DashboardMessageItem[];
   selectedCustomerPhone: string | null;
+  handovers?: ConversationHandoverItem[];
+  assignedWorkerName?: string | null;
+  canManage?: boolean;
+  onOpenAssign?: () => void;
 }
 
 const INTENTS: Record<string, { label: string; tone: string }> = {
@@ -34,7 +38,14 @@ const dayOf = (iso: string) => {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
-export const ChatTimeline: React.FC<ChatTimelineProps> = ({ messages, selectedCustomerPhone }) => {
+export const ChatTimeline: React.FC<ChatTimelineProps> = ({
+  messages,
+  selectedCustomerPhone,
+  handovers = [],
+  assignedWorkerName,
+  canManage = false,
+  onOpenAssign,
+}) => {
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
   const bottomRef = React.useRef<HTMLDivElement>(null);
 
@@ -43,6 +54,9 @@ export const ChatTimeline: React.FC<ChatTimelineProps> = ({ messages, selectedCu
     : messages;
   const sorted = [...display].reverse();
   const title = selectedCustomerPhone ? sorted[0]?.customer_name || selectedCustomerPhone : 'All conversations';
+  const activeConvId = selectedCustomerPhone ? sorted[sorted.length - 1]?.conversation_id : undefined;
+  const threadHandovers = activeConvId ? handovers.filter((h) => h.conversation_id === activeConvId) : [];
+  const latestHandover = threadHandovers.length > 0 ? threadHandovers[threadHandovers.length - 1] : null;
 
   React.useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' });
@@ -58,24 +72,50 @@ export const ChatTimeline: React.FC<ChatTimelineProps> = ({ messages, selectedCu
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-3 border-b border-slate-200 px-5 py-3">
-        {selectedCustomerPhone ? (
-          <div className={`flex h-9 w-9 items-center justify-center rounded-full text-sm font-semibold ${avatarTone(title)}`}>
-            {initialsOf(title)}
+      <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3">
+        <div className="flex min-w-0 items-center gap-3">
+          {selectedCustomerPhone ? (
+            <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${avatarTone(title)}`}>
+              {initialsOf(title)}
+            </div>
+          ) : (
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500">
+              <MessagesSquare className="h-[18px] w-[18px]" />
+            </div>
+          )}
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-semibold text-slate-900">{title}</h2>
+            <p className="truncate text-xs text-slate-500">
+              {selectedCustomerPhone && <span className="font-mono">+{selectedCustomerPhone} · </span>}
+              {sorted.length} message{sorted.length !== 1 ? 's' : ''}
+              {selectedCustomerPhone && assignedWorkerName && (
+                <span> · Assigned to <span className="font-medium text-slate-700">{assignedWorkerName}</span></span>
+              )}
+            </p>
           </div>
-        ) : (
-          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-500">
-            <MessagesSquare className="h-[18px] w-[18px]" />
-          </div>
-        )}
-        <div className="min-w-0">
-          <h2 className="truncate text-sm font-semibold text-slate-900">{title}</h2>
-          <p className="text-xs text-slate-500">
-            {selectedCustomerPhone && <span className="font-mono">+{selectedCustomerPhone} · </span>}
-            {sorted.length} message{sorted.length !== 1 ? 's' : ''}
-          </p>
         </div>
+        {canManage && selectedCustomerPhone && activeConvId && onOpenAssign && (
+          <button
+            type="button"
+            onClick={onOpenAssign}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            Assign
+          </button>
+        )}
       </div>
+
+      {latestHandover && (
+        <div className="flex items-start gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2 text-xs text-amber-900">
+          <Bell className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+          <div className="min-w-0">
+            <span className="font-semibold">Assigned to {latestHandover.to_worker_name}</span>
+            <span> by {latestHandover.from_worker_name}</span>
+            {latestHandover.note && <span className="block text-amber-800">“{latestHandover.note}”</span>}
+          </div>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto bg-[#f4f6f9] px-5 py-4">
         {sorted.length === 0 ? (

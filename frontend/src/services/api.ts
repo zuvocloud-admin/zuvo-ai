@@ -25,6 +25,9 @@ import {
   RegisterBusinessPayload,
   TeamOverviewResponse,
   ManagedWhatsAppLine,
+  AssignableWorker,
+  AssignConversationResponse,
+  HandoverNotificationsResponse,
 } from '../types';
 
 const API_BASE = '/api/v1';
@@ -290,6 +293,22 @@ export const updateWhatsAppLine = (
 ) => apiJson<{ status: string; whatsapp_line: ManagedWhatsAppLine }>(`/team/whatsapp-numbers/${encodeURIComponent(numberId)}`, { method: 'PATCH', body: JSON.stringify(body) });
 
 export const fetchAuthTenants = () => apiJson<AuthTenant[]>('/auth/tenants');
+
+export const fetchAssignableWorkers = () => apiJson<AssignableWorker[]>('/handovers/workers');
+
+export const assignConversation = (
+  conversationId: string,
+  body: { worker_id: string; note?: string; notify_whatsapp?: boolean }
+) => apiJson<AssignConversationResponse>(`/conversations/${encodeURIComponent(conversationId)}/assign`, {
+  method: 'POST',
+  body: JSON.stringify(body),
+});
+
+export const fetchNotifications = (unreadOnly = false) =>
+  apiJson<HandoverNotificationsResponse>(`/notifications${qs({ unread_only: unreadOnly ? 'true' : undefined })}`);
+
+export const markNotificationRead = (handoverId: string) =>
+  apiJson<{ id: string; read_at: string }>(`/notifications/${encodeURIComponent(handoverId)}/read`, { method: 'POST' });
 
 export async function switchTenant(tenantId: string): Promise<Session> {
   const prev = getSession();
