@@ -1,3 +1,5 @@
+> **Update:** secrets now go only in `.env`, and line mapping lives in `config/tenant-routing.yaml`. `config/config.yaml` and `scripts/seed_data.py` were removed. Set `META_DRY_RUN=false` in `.env` to send real messages.
+
 # Live Meta WhatsApp Cloud API Integration Guide
 ## Connecting Real WhatsApp Business Phone Numbers to ZuvoCloud
 

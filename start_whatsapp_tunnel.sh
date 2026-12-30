@@ -63,7 +63,7 @@ if [ "$HEALTH_STATUS" != "200" ]; then
     if [ "$DOCS_STATUS" != "200" ]; then
         echo -e "\n${RED}[ERROR] FastAPI is not running on port 8000.${NC}"
         echo -e "${YELLOW}Start ZuvoCloud first with:${NC}\n"
-        echo -e "  ${BOLD}uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload${NC}\n"
+        echo -e "  ${BOLD}docker compose up -d --build${NC}\n"
         exit 1
     fi
 fi

@@ -1,64 +1,48 @@
 import React, { useState } from 'react';
-import { Send, PhoneCall, Sparkles, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Send, CheckCircle2, AlertCircle, ChevronDown } from 'lucide-react';
 import { WhatsAppLineInfo } from '../types';
 
 interface ReplyComposerProps {
   lines: WhatsAppLineInfo[];
   recipientPhone: string;
-  onSendMessage: (payload: {
-    recipient_phone: string;
-    message_text: string;
-    sender_number_id?: string;
-  }) => Promise<void>;
+  onSendMessage: (payload: { recipient_phone: string; message_text: string; sender_number_id?: string }) => Promise<void>;
 }
 
-export const ReplyComposer: React.FC<ReplyComposerProps> = ({
-  lines,
-  recipientPhone,
-  onSendMessage,
-}) => {
+const TEMPLATES = [
+  { label: 'Order confirmed', text: 'Namaste! Aapka order confirm kar liya hai. Dispatch kal subah hoga.' },
+  { label: 'Payment received', text: 'Payment receive ho gaya hai. Ledger update kar diya hai. Dhanyawad!' },
+  { label: 'Stock available', text: 'Current stock available hai. Quotation share kar rahe hain.' },
+  { label: 'Dispatched', text: 'Vehicle dispatch ho chuka hai. Driver contact details bhej rahe hain.' },
+];
+
+export const ReplyComposer: React.FC<ReplyComposerProps> = ({ lines, recipientPhone, onSendMessage }) => {
   const [selectedNumberId, setSelectedNumberId] = useState<string>(lines[0]?.number_id || '');
   const [targetPhone, setTargetPhone] = useState<string>(recipientPhone || '919916395385');
   const [messageText, setMessageText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // Sync targetPhone when recipientPhone prop changes from left sidebar selection
   React.useEffect(() => {
-    if (recipientPhone) {
-      setTargetPhone(recipientPhone);
-    }
+    if (recipientPhone) setTargetPhone(recipientPhone);
   }, [recipientPhone]);
 
-  // Sync selectedNumberId when lines are loaded
   React.useEffect(() => {
     if (lines.length > 0 && (!selectedNumberId || !lines.some((l) => l.number_id === selectedNumberId))) {
       setSelectedNumberId(lines[0].number_id);
     }
   }, [lines, selectedNumberId]);
 
-  // Hinglish Quick Response Templates
-  const templates = [
-    'Namaste! Aapka order confirm kar liya hai. Dispatch kal subah hoga.',
-    'Payment receive ho gaya hai. Ledger update kar diya hai. Dhanyawad!',
-    'Current stock available hai. Quotation share kar rahe hain.',
-    'Vehicle dispatch ho chuka hai. Driver contact details bhej rahe hain.',
-  ];
+  const canSend = Boolean(messageText.trim() && targetPhone.trim() && !isSending);
 
   const handleSend = async () => {
-    const cleanPhone = targetPhone.trim();
-    if (!messageText.trim() || !cleanPhone || isSending) return;
-
+    const phone = targetPhone.trim();
+    if (!canSend) return;
     try {
       setIsSending(true);
       setFeedback(null);
-      await onSendMessage({
-        recipient_phone: cleanPhone,
-        message_text: messageText.trim(),
-        sender_number_id: selectedNumberId || undefined,
-      });
+      await onSendMessage({ recipient_phone: phone, message_text: messageText.trim(), sender_number_id: selectedNumberId || undefined });
       setMessageText('');
-      setFeedback({ type: 'success', message: `WhatsApp message dispatched to ${cleanPhone} successfully!` });
+      setFeedback({ type: 'success', message: `Message queued for +${phone}` });
       setTimeout(() => setFeedback(null), 3000);
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to send message.' });
@@ -75,102 +59,77 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
   };
 
   return (
-    <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-3 backdrop-blur-sm">
-      {/* Top Options Bar */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-        <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
-          <Send className="h-3.5 w-3.5 text-emerald-400" />
-          <span>Outbound WhatsApp Reply</span>
-        </div>
-
-        {/* Sender Line & Target Phone Selector */}
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">To:</span>
-            <input
-              type="text"
-              value={targetPhone}
-              onChange={(e) => setTargetPhone(e.target.value)}
-              placeholder="e.g. 919916395385"
-              className="bg-slate-950 text-slate-200 text-xs font-mono font-semibold rounded-lg px-2.5 py-1 border border-slate-700 w-32 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
-            />
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap flex items-center gap-1">
-              <PhoneCall className="h-3 w-3 text-purple-400" /> From:
-            </span>
+    <div className="border-t border-slate-200 bg-white px-5 py-4">
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        <label className="flex items-center gap-2">
+          <span className="text-slate-500">To</span>
+          <input
+            type="text"
+            value={targetPhone}
+            onChange={(e) => setTargetPhone(e.target.value)}
+            placeholder="919916395385"
+            className="w-36 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-sm text-slate-800 focus:border-brand-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10"
+          />
+        </label>
+        <label className="flex items-center gap-2">
+          <span className="text-slate-500">From</span>
+          <span className="relative">
             <select
               value={selectedNumberId}
               onChange={(e) => setSelectedNumberId(e.target.value)}
-              className="bg-slate-800 text-slate-200 text-xs font-semibold rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 cursor-pointer"
+              className="cursor-pointer appearance-none rounded-md border border-slate-200 bg-slate-50 py-1 pl-2 pr-8 text-sm text-slate-800 focus:border-brand-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10"
             >
               {lines.map((l) => (
                 <option key={l.number_id} value={l.number_id}>
-                  {l.assigned_worker} ({l.display_phone_number})
+                  {l.assigned_worker} · {l.display_phone_number}
                 </option>
               ))}
             </select>
-          </div>
-        </div>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1.5 h-4 w-4 text-slate-400" />
+          </span>
+        </label>
       </div>
 
-      {/* Quick Templates Pills */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
-          Quick Templates:
-        </span>
-        {templates.map((tpl, idx) => (
-          <button
-            key={idx}
-            type="button"
-            onClick={() => setMessageText(tpl)}
-            className="text-[11px] font-medium bg-slate-800/80 hover:bg-slate-800 hover:text-emerald-300 text-slate-400 px-2.5 py-1 rounded-full border border-slate-700 whitespace-nowrap transition"
-          >
-            {tpl.slice(0, 30)}...
-          </button>
-        ))}
-      </div>
-
-      {/* Input Area */}
-      <div className="relative">
+      <div className="rounded-xl border border-slate-300 bg-white shadow-sm transition focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-500/10">
         <textarea
           rows={2}
           value={messageText}
           onChange={(e) => setMessageText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={`Type message to ${recipientPhone || 'customer'} (Press Ctrl+Enter to send)...`}
-          className="w-full bg-slate-950/80 border border-slate-700 rounded-lg p-3 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 resize-none font-sans"
+          placeholder="Write a reply…"
+          className="block w-full resize-none rounded-t-xl border-0 bg-transparent px-3.5 pt-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
         />
-
-        <div className="absolute right-2.5 bottom-3.5 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleSend}
-            disabled={!messageText.trim() || !targetPhone.trim() || isSending}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-950/50 transition disabled:opacity-40 disabled:cursor-not-allowed active:scale-95"
-          >
-            <Send className="h-3 w-3" />
-            <span>{isSending ? 'Sending...' : 'Send WhatsApp'}</span>
+        <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none">
+            {TEMPLATES.map((t) => (
+              <button
+                key={t.label}
+                type="button"
+                onClick={() => setMessageText(t.text)}
+                title={t.text}
+                className="whitespace-nowrap rounded-full border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700"
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <span className="hidden text-xs text-slate-400 md:inline">Ctrl + Enter</span>
+          <button type="button" onClick={handleSend} disabled={!canSend} className="btn-primary px-3 py-1.5">
+            <Send className="h-4 w-4" />
+            {isSending ? 'Sending…' : 'Send'}
           </button>
         </div>
       </div>
 
-      {/* Status Feedback */}
       {feedback && (
         <div
-          className={`flex items-center gap-2 text-xs p-2 rounded-lg ${
-            feedback.type === 'success'
-              ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/20'
-              : 'bg-rose-500/10 text-rose-300 border border-rose-500/20'
+          role="status"
+          className={`mt-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm ${
+            feedback.type === 'success' ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'
           }`}
         >
-          {feedback.type === 'success' ? (
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-          ) : (
-            <AlertCircle className="h-3.5 w-3.5 text-rose-400" />
-          )}
-          <span>{feedback.message}</span>
+          {feedback.type === 'success' ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <AlertCircle className="h-4 w-4 text-rose-600" />}
+          {feedback.message}
         </div>
       )}
     </div>

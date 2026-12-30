@@ -1,189 +1,106 @@
 import {
-  AuthUser,
-  CustomerRecord,
+  TenantInfo,
   DashboardFeedResponse,
+  CustomerRecord,
   HealthStatus,
+  AuthTenant,
   LoginResponse,
-  ManagedWhatsAppLine,
+  TodayResponse,
+  LeadsResponse,
+  LeadDetail,
+  Lead,
+  LeadPatch,
+  VisitsResponse,
+  Visit,
+  VisitOutcomeStatus,
+  FollowupsResponse,
+  FollowupTask,
+  ApprovalsResponse,
+  Approval,
+  InsightsResponse,
+  LearnedExample,
+  SettingsConfig,
+  PricingUploadResult,
+  StreamKind,
   RegisterBusinessPayload,
   TeamOverviewResponse,
-  TenantInfo,
+  ManagedWhatsAppLine,
 } from '../types';
 
 const API_BASE = '/api/v1';
-const TOKEN_STORAGE_KEY = 'zuvo_auth_token';
+const TOKEN_KEY = 'zuvo.access_token';
 
-let unauthorizedHandler: (() => void) | null = null;
-
-export function setUnauthorizedHandler(fn: (() => void) | null): void {
-  unauthorizedHandler = fn;
+export interface Session {
+  access_token: string;
+  tenant_id: string;
+  role: 'OWNER' | 'MANAGER' | 'SALES_WORKER';
+  worker_id: string | null;
+  email?: string;
+  display_name?: string | null;
+  tenants?: AuthTenant[];
 }
 
-export function getStoredToken(): string | null {
+export interface DevIdentity {
+  tenant_id: string;
+  tenant_name: string;
+  worker_key: string;
+  worker_name: string;
+  role: Session['role'];
+}
+
+export function getSession(): Session | null {
+  const raw = sessionStorage.getItem(TOKEN_KEY);
+  if (!raw) return null;
   try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY);
+    return JSON.parse(raw) as Session;
   } catch {
     return null;
   }
 }
 
-export function setStoredToken(token: string | null): void {
-  try {
-    if (token) {
-      localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } else {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
+export function clearSession(): void {
+  sessionStorage.removeItem(TOKEN_KEY);
+  window.dispatchEvent(new Event('zuvo:logout'));
 }
 
-async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  const token = getStoredToken();
-  const headers = new Headers(init.headers || {});
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
-  const res = await fetch(input, { ...init, headers });
-  if (res.status === 401 && unauthorizedHandler) {
-    unauthorizedHandler();
-  }
+async function authFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const session = getSession();
+  const headers = new Headers(init.headers);
+  if (session) headers.set('Authorization', `Bearer ${session.access_token}`);
+  const res = await fetch(url, { ...init, headers });
+  if (res.status === 401) clearSession();
   return res;
 }
 
-export async function loginUser(identifier: string, password: string): Promise<LoginResponse> {
-  const res = await fetch(`${API_BASE}/auth/login`, {
+export async function fetchDevIdentities(): Promise<DevIdentity[]> {
+  const res = await fetch(`${API_BASE}/auth/dev-identities`);
+  if (!res.ok) throw new Error('Dev login is disabled on this server.');
+  return res.json();
+}
+
+export async function devLogin(tenant_id: string, worker_key: string): Promise<Session> {
+  const res = await fetch(`${API_BASE}/auth/dev-login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ identifier, password }),
+    body: JSON.stringify({ tenant_id, worker_key }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Invalid email/phone or password');
-  }
-  return res.json();
+  if (!res.ok) throw new Error(`Login failed: ${res.statusText}`);
+  const session = (await res.json()) as Session;
+  sessionStorage.setItem(TOKEN_KEY, JSON.stringify(session));
+  return session;
 }
 
-export async function registerBusiness(payload: RegisterBusinessPayload): Promise<LoginResponse> {
-  const res = await fetch(`${API_BASE}/auth/register-business`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Could not register business. Please check your details.');
-  }
-  return res.json();
-}
-
-export async function fetchTeamOverview(): Promise<TeamOverviewResponse> {
-  const res = await authFetch(`${API_BASE}/team/overview`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to load team and WhatsApp lines');
-  }
-  return res.json();
-}
-
-export async function createTeamMember(payload: {
-  full_name: string;
-  phone_number: string;
-  email?: string;
-  password: string;
-  role: 'WORKER' | 'MANAGER';
-  designation?: string;
-  create_placeholder_line: boolean;
-}): Promise<{ status: string }> {
-  const res = await authFetch(`${API_BASE}/team/members`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to add team member');
-  }
-  return res.json();
-}
-
-export async function updateTeamMember(
-  memberId: string,
-  payload: {
-    full_name?: string;
-    designation?: string;
-    is_active?: boolean;
-    new_password?: string;
-  }
-): Promise<{ status: string }> {
-  const res = await authFetch(`${API_BASE}/team/members/${memberId}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to update team member');
-  }
-  return res.json();
-}
-
-export async function createWhatsAppLine(payload: {
-  display_phone_number: string;
-  meta_phone_number_id?: string;
-  waba_id?: string;
-  display_name?: string;
-  assigned_user_id?: string;
-  access_token?: string;
-}): Promise<{ status: string; whatsapp_line: ManagedWhatsAppLine }> {
-  const res = await authFetch(`${API_BASE}/team/whatsapp-numbers`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to connect WhatsApp number');
-  }
-  return res.json();
-}
-
-export async function updateWhatsAppLine(
-  numberId: string,
-  payload: {
-    display_phone_number?: string;
-    meta_phone_number_id?: string;
-    waba_id?: string;
-    display_name?: string;
-    assigned_user_id?: string;
-    status?: 'ACTIVE' | 'PAUSED' | 'REVOKED';
-    access_token?: string;
-    clear_custom_token?: boolean;
-  }
-): Promise<{ status: string; whatsapp_line: ManagedWhatsAppLine }> {
-  const res = await authFetch(`${API_BASE}/team/whatsapp-numbers/${numberId}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to update WhatsApp line');
-  }
-  return res.json();
-}
-
-export async function fetchMe(): Promise<AuthUser> {
-  const res = await authFetch(`${API_BASE}/auth/me`);
-  if (!res.ok) {
-    throw new Error('Session invalid or expired');
-  }
-  return res.json();
+/** Server-sent events from dashboard-api; each event means "something changed, refetch". */
+export function openFeedStream(onChange: () => void): EventSource | null {
+  const session = getSession();
+  if (!session) return null;
+  const es = new EventSource(`${API_BASE}/dashboard/stream?access_token=${encodeURIComponent(session.access_token)}`);
+  es.addEventListener('message', onChange);
+  return es;
 }
 
 export async function fetchHealth(): Promise<HealthStatus> {
-  const res = await fetch(`${API_BASE}/health`);
+  const res = await authFetch(`${API_BASE}/health`);
   if (!res.ok) throw new Error(`Health check failed: ${res.statusText}`);
   return res.json();
 }
@@ -225,7 +142,7 @@ export async function sendOutboundMessage(payload: {
   recipient_phone: string;
   message_text: string;
   sender_number_id?: string;
-}): Promise<{ status: string; wamid?: string }> {
+}): Promise<{ status: string; request_id?: string }> {
   const res = await authFetch(`${API_BASE}/messages/send`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -261,4 +178,179 @@ export async function simulateInboundMessage(payload: {
     throw new Error(msg);
   }
   return res.json();
+}
+
+// ---------------------------------------------------------------- Phase 1
+
+function saveSession(session: Session): Session {
+  sessionStorage.setItem(TOKEN_KEY, JSON.stringify(session));
+  return session;
+}
+
+/** fetch + JSON with FastAPI `detail` surfaced as the Error message. */
+async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  const res = await authFetch(`${API_BASE}${path}`, { ...init, headers });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    let msg: unknown = data.detail ?? `${res.status} ${res.statusText}`;
+    if (Array.isArray(msg)) msg = msg.map((d: any) => d?.msg ?? JSON.stringify(d)).join('; ');
+    else if (typeof msg === 'object') msg = JSON.stringify(msg);
+    const err = new Error(String(msg)) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  return res.json() as Promise<T>;
+}
+
+function qs(params: Record<string, string | number | boolean | null | undefined>): string {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '' && v !== false) sp.append(k, String(v));
+  });
+  const str = sp.toString();
+  return str ? `?${str}` : '';
+}
+
+export async function passwordLogin(identifier: string, password: string): Promise<Session> {
+  const clean = identifier.trim();
+  const res = await fetch(`${API_BASE}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identifier: clean, email: clean, password }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(typeof data.detail === 'string' ? data.detail : `Login failed: ${res.statusText}`);
+  }
+  const r = (await res.json()) as LoginResponse;
+  return saveSession({
+    access_token: r.access_token, tenant_id: r.tenant_id, role: r.role, worker_id: r.worker_id,
+    email: r.email, display_name: r.display_name, tenants: r.tenants || [],
+  });
+}
+
+export async function registerBusiness(payload: RegisterBusinessPayload): Promise<Session> {
+  const res = await fetch(`${API_BASE}/auth/register-business`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(typeof data.detail === 'string' ? data.detail : `Registration failed: ${res.statusText}`);
+  }
+  const r = (await res.json()) as LoginResponse;
+  return saveSession({
+    access_token: r.access_token, tenant_id: r.tenant_id, role: r.role, worker_id: r.worker_id,
+    email: r.email, display_name: r.display_name, tenants: r.tenants || [],
+  });
+}
+
+export const fetchTeamOverview = () => apiJson<TeamOverviewResponse>('/team/overview');
+
+export const createTeamMember = (body: {
+  full_name: string;
+  phone_number: string;
+  email?: string;
+  password: string;
+  role: 'SALES_WORKER' | 'MANAGER';
+  designation?: string;
+  create_placeholder_line: boolean;
+}) => apiJson<{ status: string; worker_id: string }>('/team/members', { method: 'POST', body: JSON.stringify(body) });
+
+export const updateTeamMember = (
+  workerId: string,
+  body: { full_name?: string; phone_number?: string; is_active?: boolean; new_password?: string }
+) => apiJson<{ status: string }>(`/team/members/${encodeURIComponent(workerId)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+export const createWhatsAppLine = (body: {
+  display_phone_number: string;
+  meta_phone_number_id?: string;
+  waba_id?: string;
+  label?: string;
+  assigned_user_id?: string;
+  access_token?: string;
+}) => apiJson<{ status: string; whatsapp_line: ManagedWhatsAppLine }>('/team/whatsapp-numbers', { method: 'POST', body: JSON.stringify(body) });
+
+export const updateWhatsAppLine = (
+  numberId: string,
+  body: {
+    display_phone_number?: string;
+    meta_phone_number_id?: string;
+    waba_id?: string;
+    label?: string;
+    assigned_user_id?: string;
+    status?: 'ACTIVE' | 'PAUSED' | 'REVOKED';
+    access_token?: string;
+    clear_custom_token?: boolean;
+    release_pnid?: boolean;
+  }
+) => apiJson<{ status: string; whatsapp_line: ManagedWhatsAppLine }>(`/team/whatsapp-numbers/${encodeURIComponent(numberId)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+export const fetchAuthTenants = () => apiJson<AuthTenant[]>('/auth/tenants');
+
+export async function switchTenant(tenantId: string): Promise<Session> {
+  const prev = getSession();
+  const r = await apiJson<LoginResponse>('/auth/switch-tenant', { method: 'POST', body: JSON.stringify({ tenant_id: tenantId }) });
+  return saveSession({
+    access_token: r.access_token, tenant_id: r.tenant_id, role: r.role, worker_id: r.worker_id,
+    email: r.email, display_name: r.display_name, tenants: prev?.tenants || [],
+  });
+}
+
+export const fetchToday = () => apiJson<TodayResponse>('/dashboard/today');
+
+export const fetchLeads = (p: { stage?: string; q?: string; source?: string; open_only?: boolean; limit?: number } = {}) =>
+  apiJson<LeadsResponse>(`/leads${qs({ limit: 500, ...p })}`);
+
+export const fetchLead = (id: string) => apiJson<LeadDetail>(`/leads/${encodeURIComponent(id)}`);
+
+export const patchLead = (id: string, body: LeadPatch) =>
+  apiJson<Lead>(`/leads/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+export const fetchVisits = (p: { from?: string; to?: string; status?: string } = {}) => apiJson<VisitsResponse>(`/visits${qs(p)}`);
+
+export const setVisitOutcome = (id: string, status: VisitOutcomeStatus) =>
+  apiJson<Visit>(`/visits/${encodeURIComponent(id)}/outcome`, { method: 'POST', body: JSON.stringify({ status }) });
+
+export const fetchFollowups = (status?: string) => apiJson<FollowupsResponse>(`/followups${qs({ status })}`);
+
+export const skipFollowup = (id: string) =>
+  apiJson<FollowupTask>(`/followups/${encodeURIComponent(id)}/skip`, { method: 'POST' });
+
+export const sendFollowupNow = (id: string, text?: string, confirmUnknown = false) =>
+  apiJson<FollowupTask>(`/followups/${encodeURIComponent(id)}/send-now`, {
+    method: 'POST',
+    body: JSON.stringify({
+      ...(text && text.trim() ? { text: text.trim() } : {}),
+      ...(confirmUnknown ? { confirm_unknown: true } : {}),
+    }),
+  });
+
+export const fetchApprovals = (status = 'PENDING') => apiJson<ApprovalsResponse>(`/approvals${qs({ status })}`);
+
+export const decideApproval = (id: string, body: { decision: 'approve' | 'edit' | 'reject'; text?: string; reason?: string }) =>
+  apiJson<Approval>(`/approvals/${encodeURIComponent(id)}/decide`, { method: 'POST', body: JSON.stringify(body) });
+
+export const fetchInsights = (days: number) => apiJson<InsightsResponse>(`/insights${qs({ days })}`);
+
+export const fetchLearnedExamples = () => apiJson<LearnedExample[]>('/learning/examples');
+
+export const toggleLearnedExample = (id: string) =>
+  apiJson<{ id: string; active: boolean }>(`/learning/examples/${encodeURIComponent(id)}/toggle`, { method: 'POST' });
+
+export const fetchSettingsConfig = () => apiJson<SettingsConfig>('/settings/config');
+
+export const uploadPricing = (csv_text: string, source_file: string, dry_run: boolean) =>
+  apiJson<PricingUploadResult>('/settings/pricing', { method: 'POST', body: JSON.stringify({ csv_text, source_file, dry_run }) });
+
+/** Shared SSE stream for Phase 1 tabs; `onEvent` receives the event kind. */
+export function openEventStream(onEvent: (kind: StreamKind) => void): EventSource | null {
+  const session = getSession();
+  if (!session) return null;
+  const es = new EventSource(`${API_BASE}/dashboard/stream?access_token=${encodeURIComponent(session.access_token)}`);
+  (['message', 'lead', 'visit', 'approval'] as StreamKind[]).forEach((k) => es.addEventListener(k, () => onEvent(k)));
+  return es;
 }

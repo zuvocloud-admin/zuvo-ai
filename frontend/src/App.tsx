@@ -1,386 +1,196 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { PhoneCall, ShieldCheck } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  CalendarDays,
+  CheckSquare,
+  Clock,
+  Inbox,
+  LayoutDashboard,
+  LineChart,
+  Settings as SettingsIcon,
+  Users,
+} from 'lucide-react';
+import {
+  fetchApprovals,
   fetchHealth,
+  fetchSettingsConfig,
   fetchTenants,
-  fetchCustomers,
-  fetchDashboardFeed,
-  fetchMe,
-  getStoredToken,
-  setStoredToken,
-  setUnauthorizedHandler,
-  sendOutboundMessage,
-  simulateInboundMessage,
+  getSession,
+  clearSession,
+  openEventStream,
+  switchTenant,
+  Session,
 } from './services/api';
-import {
-  AuthUser,
-  TenantInfo,
-  HealthStatus,
-  DashboardFeedResponse,
-  CustomerRecord,
-} from './types';
-import { LoginPage } from './components/LoginPage';
+import { HealthStatus, StreamKind, WorkerRef } from './types';
+import { LoginScreen } from './components/LoginScreen';
 import { Header } from './components/Header';
-import { MetricsCards } from './components/MetricsCards';
-import { GateG6FilterBar } from './components/GateG6FilterBar';
-import { ConversationsList } from './components/ConversationsList';
-import { ChatTimeline } from './components/ChatTimeline';
-import { ReplyComposer } from './components/ReplyComposer';
-import { Customer360Drawer } from './components/Customer360Drawer';
-import { SimulationModal } from './components/SimulationModal';
-import { TeamManagementModal } from './components/TeamManagementModal';
+import { InboxView } from './components/InboxView';
+import { TodayView } from './components/phase1/TodayView';
+import { LeadsView } from './components/phase1/LeadsView';
+import { VisitsView } from './components/phase1/VisitsView';
+import { FollowupsView } from './components/phase1/FollowupsView';
+import { ApprovalsView } from './components/phase1/ApprovalsView';
+import { InsightsView } from './components/phase1/InsightsView';
+import { SettingsView } from './components/phase1/SettingsView';
+import { ErrorBox } from './components/phase1/ui';
 
 export const App: React.FC = () => {
-  // Authentication State
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
+  const [session, setSession] = useState<Session | null>(getSession());
 
-  // Global Workspace State
-  const [tenants, setTenants] = useState<TenantInfo[]>([]);
-  const [selectedTenantId, setSelectedTenantId] = useState<string>('');
+  useEffect(() => {
+    const onLogout = () => setSession(null);
+    window.addEventListener('zuvo:logout', onLogout);
+    return () => window.removeEventListener('zuvo:logout', onLogout);
+  }, []);
+
+  if (!session) return <LoginScreen onLoggedIn={setSession} />;
+  return <Shell key={session.tenant_id} session={session} onSession={setSession} onLogout={clearSession} />;
+};
+
+type TabId = 'today' | 'inbox' | 'leads' | 'visits' | 'followups' | 'approvals' | 'insights' | 'settings';
+const TABS: { id: TabId; label: string; icon: React.ElementType; managerOnly?: boolean }[] = [
+  { id: 'today', label: 'Today', icon: LayoutDashboard },
+  { id: 'inbox', label: 'Inbox', icon: Inbox },
+  { id: 'leads', label: 'Leads', icon: Users },
+  { id: 'visits', label: 'Visits', icon: CalendarDays },
+  { id: 'followups', label: 'Follow-ups', icon: Clock },
+  { id: 'approvals', label: 'Approvals', icon: CheckSquare },
+  { id: 'insights', label: 'Insights', icon: LineChart, managerOnly: true },
+  { id: 'settings', label: 'Settings', icon: SettingsIcon, managerOnly: true },
+];
+
+const tabFromHash = (): TabId => {
+  const h = window.location.hash.replace('#', '') as TabId;
+  return TABS.some((t) => t.id === h) ? h : 'today';
+};
+
+type Ticks = Record<StreamKind, number>;
+
+const Shell: React.FC<{ session: Session; onSession: (s: Session) => void; onLogout: () => void }> = ({ session, onSession, onLogout }) => {
+  const canManage = session.role === 'OWNER' || session.role === 'MANAGER';
+  const tabs = TABS.filter((t) => canManage || !t.managerOnly);
+  const [tab, setTabState] = useState<TabId>(() => {
+    const t = tabFromHash();
+    return tabs.some((x) => x.id === t) ? t : 'today';
+  });
+  const [ticks, setTicks] = useState<Ticks>({ message: 0, lead: 0, visit: 0, approval: 0 });
+  const [live, setLive] = useState(false);
   const [health, setHealth] = useState<HealthStatus | null>(null);
-  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
-  const [feedData, setFeedData] = useState<DashboardFeedResponse | null>(null);
+  const [tenantName, setTenantName] = useState('');
+  const [pending, setPending] = useState<number | null>(null);
+  const [workers, setWorkers] = useState<WorkerRef[]>([]);
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
 
-  // Owner Multi-Line Filter State
-  const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
-  const [searchPhone, setSearchPhone] = useState<string>('');
+  const setTab = (t: TabId) => {
+    setTabState(t);
+    window.history.replaceState(null, '', `#${t}`);
+  };
 
-  // Active Thread Selection in UI
-  const [activeCustomerPhone, setActiveCustomerPhone] = useState<string | null>(null);
-
-  // Auto-Refresh & UI State
-  const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [isSimulationOpen, setIsSimulationOpen] = useState<boolean>(false);
-  const [isTeamOpen, setIsTeamOpen] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const isOwnerOrManager = user?.role === 'OWNER' || user?.role === 'MANAGER';
-
-  const handleLogout = useCallback(() => {
-    setStoredToken(null);
-    setUser(null);
-    setTenants([]);
-    setSelectedTenantId('');
-    setCustomers([]);
-    setFeedData(null);
-    setSelectedWorkerId(null);
-    setSelectedCustomerId(null);
-    setSearchPhone('');
-    setActiveCustomerPhone(null);
-    setError(null);
+  useEffect(() => {
+    const onHash = () => setTabState(tabFromHash());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  // Register global 401 handler
   useEffect(() => {
-    setUnauthorizedHandler(handleLogout);
-    return () => setUnauthorizedHandler(null);
-  }, [handleLogout]);
+    fetchHealth().then(setHealth).catch(() => undefined);
+    fetchTenants()
+      .then((t) => setTenantName(t[0]?.business_name || ''))
+      .catch(() => undefined);
+    if (canManage) fetchSettingsConfig().then((c) => setWorkers(c.workers)).catch(() => undefined);
+  }, [canManage]);
 
-  // 0. Restore Session on Load
   useEffect(() => {
-    const restore = async () => {
-      const token = getStoredToken();
-      if (!token) {
-        setIsCheckingAuth(false);
-        return;
-      }
-      try {
-        const profile = await fetchMe();
-        setUser(profile);
-        setSelectedTenantId(profile.tenant_id);
-      } catch {
-        setStoredToken(null);
-        setUser(null);
-      } finally {
-        setIsCheckingAuth(false);
-      }
-    };
-    restore();
+    const es = openEventStream((kind) => setTicks((t) => ({ ...t, [kind]: t[kind] + 1 })));
+    if (!es) return;
+    es.onopen = () => setLive(true);
+    es.onerror = () => setLive(es.readyState === EventSource.OPEN);
+    return () => es.close();
   }, []);
 
-  // 1. Load Tenants & Health once authenticated
+  const refreshPending = useCallback(() => {
+    fetchApprovals('PENDING')
+      .then((r) => setPending(r.pending))
+      .catch(() => setPending(null));
+  }, []);
   useEffect(() => {
-    if (!user) return;
-    const init = async () => {
-      try {
-        const [healthRes, tenantsRes] = await Promise.all([
-          fetchHealth().catch(() => null),
-          fetchTenants(),
-        ]);
-        setHealth(healthRes);
-        setTenants(tenantsRes);
-        if (tenantsRes.length > 0) {
-          setSelectedTenantId(tenantsRes[0].tenant_id);
-        }
-      } catch (err: any) {
-        setError(err.message || 'Failed to initialize ZuvoCloud workspace.');
-      }
-    };
-    init();
-  }, [user]);
+    const t = setTimeout(refreshPending, ticks.approval ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [ticks.approval, refreshPending]);
 
-  // 2. Load Customers when authenticated / tenant changes
-  useEffect(() => {
-    if (!user || !selectedTenantId) return;
-    fetchCustomers(selectedTenantId)
-      .then(setCustomers)
-      .catch((err) => console.error('Failed to load customers:', err));
-  }, [user, selectedTenantId]);
-
-  // 3. Load Role-Scoped Feed Data
-  const loadFeed = useCallback(
-    async (showSpinner = false) => {
-      if (!user || !selectedTenantId) return;
-      if (showSpinner) setIsRefreshing(true);
-
-      try {
-        const data = await fetchDashboardFeed({
-          tenantId: selectedTenantId,
-          workerId: isOwnerOrManager ? selectedWorkerId : null,
-          customerId: selectedCustomerId,
-          customerPhone: searchPhone || undefined,
-          limit: 100,
-        });
-        setFeedData(data);
-        setError(null);
-
-        if (!activeCustomerPhone && data.messages.length > 0) {
-          const firstPhone = data.messages[0].customer_phone || data.messages[0].sender_phone;
-          setActiveCustomerPhone(firstPhone);
-        }
-      } catch (err: any) {
-        console.error('Feed fetch error:', err);
-      } finally {
-        if (showSpinner) setIsRefreshing(false);
-      }
-    },
-    [user, selectedTenantId, isOwnerOrManager, selectedWorkerId, selectedCustomerId, searchPhone, activeCustomerPhone]
-  );
-
-  useEffect(() => {
-    if (user) loadFeed(true);
-  }, [user, loadFeed]);
-
-  // 4. Polling Engine (every 3 seconds)
-  useEffect(() => {
-    if (!user || !autoRefresh) return;
-    const interval = setInterval(() => {
-      loadFeed(false);
-    }, 3000);
-    return () => clearInterval(interval);
-  }, [user, autoRefresh, loadFeed]);
-
-  if (isCheckingAuth) {
-    return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400 text-sm">
-        Loading workspace...
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <LoginPage
-        onLoginSuccess={(loggedInUser) => {
-          setUser(loggedInUser);
-          setSelectedTenantId(loggedInUser.tenant_id);
-        }}
-      />
-    );
-  }
-
-  const handleSelectCustomerFilter = (customerId: string | null) => {
-    setSelectedCustomerId(customerId);
-    if (customerId) {
-      const cust = customers.find((c) => c.id === customerId);
-      if (cust) setActiveCustomerPhone(cust.primary_phone);
+  const onSwitchTenant = async (tenantId: string) => {
+    if (tenantId === session.tenant_id) return;
+    setSwitching(true);
+    setSwitchError(null);
+    try {
+      onSession(await switchTenant(tenantId));
+    } catch (e: any) {
+      setSwitchError(e.message);
+      setSwitching(false);
     }
   };
 
-  const handleResetFilters = () => {
-    setSelectedWorkerId(null);
-    setSelectedCustomerId(null);
-    setSearchPhone('');
-  };
-
-  const handleSendOutbound = async (payload: {
-    recipient_phone: string;
-    message_text: string;
-    sender_number_id?: string;
-  }) => {
-    await sendOutboundMessage(payload);
-    await loadFeed(false);
-  };
-
-  const handleSimulate = async (payload: {
-    phone_number_id: string;
-    sender_phone: string;
-    sender_name: string;
-    message_text: string;
-  }) => {
-    await simulateInboundMessage(payload);
-    await loadFeed(false);
-  };
-
-  const currentCustomer =
-    customers.find(
-      (c) => c.primary_phone === activeCustomerPhone || c.id === selectedCustomerId
-    ) || null;
-
-  const currentTenant = tenants.find((t) => t.tenant_id === selectedTenantId);
-  const activeLines = currentTenant?.whatsapp_lines || user.assigned_lines || [];
+  const any = ticks.lead + ticks.visit + ticks.approval + ticks.message;
+  const tenantLabel = tenantName || session.tenants?.find((t) => t.tenant_id === session.tenant_id)?.name || 'Dashboard';
+  const userLabel = session.display_name || session.email || session.role.charAt(0) + session.role.slice(1).toLowerCase().replace(/_/g, ' ');
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-emerald-500 selection:text-slate-950">
+    <div className="flex min-h-screen flex-col bg-canvas selection:bg-brand-100 selection:text-brand-900">
       <Header
-        user={user}
-        tenants={tenants}
-        selectedTenantId={selectedTenantId}
-        onSelectTenant={(id) => {
-          setSelectedTenantId(id);
-          handleResetFilters();
-          setActiveCustomerPhone(null);
-        }}
+        tenantName={tenantLabel}
+        tenants={session.tenants || []}
+        selectedTenantId={session.tenant_id}
+        onSelectTenant={onSwitchTenant}
+        switching={switching}
         health={health}
-        autoRefresh={autoRefresh}
-        onToggleAutoRefresh={() => setAutoRefresh(!autoRefresh)}
-        isRefreshing={isRefreshing}
-        onManualRefresh={() => loadFeed(true)}
-        onOpenSimulation={() => setIsSimulationOpen(true)}
-        onOpenTeam={() => setIsTeamOpen(true)}
-        onLogout={handleLogout}
+        live={live}
+        userLabel={userLabel}
+        onLogout={onLogout}
       />
 
-      <main className="max-w-7xl mx-auto w-full px-4 lg:px-6 py-6 space-y-5 flex-1">
-        {error && (
-          <div className="bg-rose-500/10 border border-rose-500/30 text-rose-300 p-3 rounded-xl text-xs font-semibold">
-            {error}
-          </div>
-        )}
-
-        {/* Role-Specific Top Section */}
-        {isOwnerOrManager ? (
-          <>
-            <MetricsCards metrics={feedData?.metrics || null} customers={customers} />
-            <GateG6FilterBar
-              workers={feedData?.workers || []}
-              customers={customers}
-              selectedWorkerId={selectedWorkerId}
-              onSelectWorker={setSelectedWorkerId}
-              selectedCustomerId={selectedCustomerId}
-              onSelectCustomer={handleSelectCustomerFilter}
-              searchPhone={searchPhone}
-              onSearchPhoneChange={setSearchPhone}
-              onResetFilters={handleResetFilters}
-            />
-          </>
-        ) : (
-          <div className="bg-slate-900/80 border border-blue-500/20 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                <PhoneCall className="h-5 w-5" />
-              </div>
-              <div>
-                <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                  <span>My WhatsApp Line{activeLines.length > 1 ? 's' : ''}</span>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                    Isolated View
+      <nav className="sticky top-16 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="scrollbar-none mx-auto flex max-w-[1440px] gap-1 overflow-x-auto px-4 lg:px-8" role="tablist">
+          {tabs.map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(t.id)}
+                className={`relative inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition ${
+                  active ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800'
+                }`}
+              >
+                <t.icon className="h-4 w-4" />
+                {t.label}
+                {t.id === 'approvals' && pending !== null && pending > 0 && (
+                  <span className="ml-0.5 inline-flex min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1.5 text-[11px] font-semibold leading-5 text-white">
+                    {pending}
                   </span>
-                </h2>
-                <p className="text-xs text-slate-400">
-                  {activeLines.length > 0
-                    ? activeLines
-                        .map((l) => `${l.display_phone_number} (ID: ${l.meta_phone_number_id})`)
-                        .join(' • ')
-                    : 'No active WhatsApp line assigned yet. Contact your store owner.'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 text-xs">
-              <div className="px-3 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800">
-                <span className="text-slate-400">Messages: </span>
-                <span className="font-bold text-white">
-                  {feedData?.metrics.total_messages_today ?? 0}
-                </span>
-              </div>
-              <div className="px-3 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800">
-                <span className="text-slate-400">My Customers: </span>
-                <span className="font-bold text-white">
-                  {feedData?.metrics.active_customers_count ?? 0}
-                </span>
-              </div>
-              <div className="hidden md:flex items-center gap-1 text-[11px] text-slate-400">
-                <ShieldCheck className="h-3.5 w-3.5 text-blue-400" />
-                <span>Private to {user.full_name.split(' ')[0]}</span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Three-Column Workspace Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-3">
-            <ConversationsList
-              messages={feedData?.messages || []}
-              selectedCustomerPhone={activeCustomerPhone}
-              onSelectCustomerPhone={(phone) => {
-                setActiveCustomerPhone(phone);
-                const matched = customers.find((c) => c.primary_phone === phone);
-                if (matched) setSelectedCustomerId(matched.id);
-              }}
-            />
-          </div>
-
-          <div className="lg:col-span-6 space-y-3">
-            <ChatTimeline
-              messages={feedData?.messages || []}
-              selectedCustomerPhone={activeCustomerPhone}
-            />
-
-            <ReplyComposer
-              lines={activeLines}
-              recipientPhone={activeCustomerPhone || ''}
-              onSendMessage={handleSendOutbound}
-            />
-          </div>
-
-          <div className="lg:col-span-3">
-            <Customer360Drawer
-              customer={currentCustomer}
-              messages={feedData?.messages || []}
-            />
-          </div>
+                )}
+              </button>
+            );
+          })}
         </div>
+      </nav>
+
+      <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-6 px-4 py-6 lg:px-8 lg:py-8">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{TABS.find((t) => t.id === tab)?.label}</h1>
+          <p className="mt-1 text-sm text-slate-500">{tenantLabel}</p>
+        </div>
+        {switchError && <ErrorBox message={`Could not switch business: ${switchError}`} />}
+
+        {tab === 'today' && <TodayView tick={any} onOpenTab={setTab} />}
+        {tab === 'inbox' && <InboxView messageTick={ticks.message} />}
+        {tab === 'leads' && <LeadsView tick={ticks.lead + ticks.visit} canManage={canManage} workers={workers} />}
+        {tab === 'visits' && <VisitsView tick={ticks.visit + ticks.lead} />}
+        {tab === 'followups' && <FollowupsView tick={ticks.lead + ticks.visit + ticks.approval} />}
+        {tab === 'approvals' && <ApprovalsView tick={ticks.approval} onPendingChange={setPending} />}
+        {tab === 'insights' && canManage && <InsightsView tick={ticks.lead + ticks.approval} />}
+        {tab === 'settings' && canManage && <SettingsView />}
       </main>
-
-      <SimulationModal
-        isOpen={isSimulationOpen}
-        onClose={() => setIsSimulationOpen(false)}
-        lines={activeLines}
-        customers={customers}
-        onSimulate={handleSimulate}
-      />
-
-      {user.role === 'OWNER' && (
-        <TeamManagementModal
-          isOpen={isTeamOpen}
-          onClose={() => setIsTeamOpen(false)}
-          currentUserId={user.user_id}
-          onDataChanged={async () => {
-            try {
-              const tenantsRes = await fetchTenants();
-              setTenants(tenantsRes);
-            } catch {
-              // ignore refresh error
-            }
-            loadFeed(false);
-          }}
-        />
-      )}
     </div>
   );
 };

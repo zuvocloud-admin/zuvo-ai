@@ -2,6 +2,7 @@
 # Stage 1: Build React Application
 # ==============================================================================
 FROM node:20-alpine AS build
+ARG HTTP_PROXY HTTPS_PROXY NO_PROXY
 
 WORKDIR /app
 

@@ -1,3 +1,5 @@
+> ⚠️ **Outdated:** this build and test guide describes the removed monolith (`app/`). For the current microservice stack, see `README.md` and `docs/ARCHITECTURE.md`.
+
 # ZuvoCloud Build, Deployment & Testing Runbook
 ## Institutional Step-by-Step Operations & Quality Assurance Guide
 

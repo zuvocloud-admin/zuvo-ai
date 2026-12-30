@@ -1,181 +1,103 @@
 import React from 'react';
-import {
-  Database,
-  LogOut,
-  Radio,
-  RefreshCw,
-  Server,
-  ShieldCheck,
-  SmartphoneNfc,
-  Sparkles,
-  User as UserIcon,
-  Users,
-} from 'lucide-react';
-import { AuthUser, HealthStatus, TenantInfo } from '../types';
+import { LogOut, ChevronDown, MessageCircle } from 'lucide-react';
+import { AuthTenant, HealthStatus } from '../types';
 
 interface HeaderProps {
-  user: AuthUser;
-  tenants: TenantInfo[];
+  tenantName: string;
+  tenants: AuthTenant[];
   selectedTenantId: string;
   onSelectTenant: (tenantId: string) => void;
+  switching?: boolean;
   health: HealthStatus | null;
-  autoRefresh: boolean;
-  onToggleAutoRefresh: () => void;
-  isRefreshing: boolean;
-  onManualRefresh: () => void;
-  onOpenSimulation: () => void;
-  onOpenTeam: () => void;
-  onLogout: () => void;
+  live: boolean;
+  userLabel?: string;
+  onLogout?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  user,
+  tenantName,
   tenants,
   selectedTenantId,
   onSelectTenant,
+  switching,
   health,
-  autoRefresh,
-  onToggleAutoRefresh,
-  isRefreshing,
-  onManualRefresh,
-  onOpenSimulation,
-  onOpenTeam,
+  live,
+  userLabel,
   onLogout,
 }) => {
-  const isOwnerOrManager = user.role === 'OWNER' || user.role === 'MANAGER';
-  const currentTenant = tenants.find((t) => t.tenant_id === selectedTenantId);
+  const healthy = !health || health.status === 'ok' || health.status === 'healthy';
+  const initials = (userLabel || 'U').trim().charAt(0).toUpperCase();
 
   return (
-    <header className="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 sticky top-0 z-40 px-4 lg:px-6 py-3">
-      <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
-        {/* Left: Brand & Business Title */}
-        <div className="flex items-center gap-4 w-full md:w-auto justify-between md:justify-start">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-emerald-600 via-emerald-500 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/20 ring-1 ring-emerald-400/30">
-              <Sparkles className="h-5 w-5 text-slate-950 font-bold" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-extrabold text-lg tracking-tight bg-gradient-to-r from-white via-slate-100 to-slate-300 bg-clip-text text-transparent">
-                  ZuvoCloud
-                </span>
-                <span
-                  className={`text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded border ${
-                    isOwnerOrManager
-                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                      : 'bg-blue-500/10 text-blue-400 border-blue-500/20'
-                  }`}
-                >
-                  {isOwnerOrManager ? 'Owner Console' : 'Salesman Inbox'}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 font-medium">
-                {currentTenant?.business_name || user.tenant_name}
-                {(currentTenant?.city || user.tenant_city) ? ` • ${currentTenant?.city || user.tenant_city}` : ''}
-              </p>
-            </div>
+    <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
+      <div className="mx-auto flex h-16 max-w-[1440px] items-center gap-4 px-4 lg:px-8">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-600 text-white shadow-sm">
+            <MessageCircle className="h-5 w-5" strokeWidth={2.25} />
           </div>
+          <div className="leading-tight">
+            <div className="text-[15px] font-semibold text-slate-900">ZuvoCloud</div>
+            <div className="text-xs text-slate-500">Operations Console</div>
+          </div>
+        </div>
 
-          {tenants.length > 1 && (
+        <div className="mx-2 hidden h-8 w-px bg-slate-200 md:block" />
+        {tenants.length > 1 ? (
+          <div className="relative hidden md:block">
             <select
               value={selectedTenantId}
               onChange={(e) => onSelectTenant(e.target.value)}
-              className="bg-slate-800/80 hover:bg-slate-800 text-slate-200 text-xs font-semibold rounded-lg px-3 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 cursor-pointer"
+              disabled={switching}
+              aria-label="Business"
+              className="cursor-pointer appearance-none rounded-lg border border-slate-200 bg-slate-50 py-2 pl-3 pr-9 text-sm font-medium text-slate-800 hover:bg-slate-100 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/10 disabled:opacity-60"
             >
               {tenants.map((t) => (
                 <option key={t.tenant_id} value={t.tenant_id}>
-                  {t.business_name} ({t.city})
+                  {t.name || t.tenant_id} · {String(t.role).toLowerCase().replace(/_/g, ' ')}
                 </option>
               ))}
             </select>
-          )}
-        </div>
-
-        {/* Right: Health, Live Controls, User Pill, Sign Out */}
-        <div className="flex items-center flex-wrap gap-2 w-full md:w-auto justify-end">
-          {/* System Health Indicators (Owner view only) */}
-          {isOwnerOrManager && (
-            <div className="hidden xl:flex items-center gap-1.5 bg-slate-950/60 rounded-lg p-1 border border-slate-800/80 text-[11px]">
-              <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800/60 text-slate-300">
-                <Server className="h-3 w-3 text-emerald-400" />
-                <span>API</span>
-              </div>
-              <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800/60 text-slate-300">
-                <Database className="h-3 w-3 text-blue-400" />
-                <span>{health?.components?.database || 'Healthy'}</span>
-              </div>
-            </div>
-          )}
-
-          {/* Live Auto-Refresh Toggle */}
-          <button
-            onClick={onToggleAutoRefresh}
-            className={`flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border transition-all ${
-              autoRefresh
-                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20'
-                : 'bg-slate-800 text-slate-400 border-slate-700 hover:bg-slate-700'
-            }`}
-            title="Toggle Live Stream Auto-Refresh (3s)"
-          >
-            <Radio className={`h-3.5 w-3.5 ${autoRefresh ? 'animate-pulse text-emerald-400' : 'text-slate-500'}`} />
-            <span className="hidden sm:inline">{autoRefresh ? 'Live' : 'Paused'}</span>
-          </button>
-
-          {/* Manual Refresh Button */}
-          <button
-            onClick={onManualRefresh}
-            disabled={isRefreshing}
-            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition disabled:opacity-50"
-            title="Refresh Feed Now"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-emerald-400' : ''}`} />
-          </button>
-
-          {/* Team & WhatsApp Lines (Owner Only) */}
-          {user.role === 'OWNER' && (
-            <button
-              onClick={onOpenTeam}
-              className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition active:scale-95"
-              title="Manage Salesmen & WhatsApp Numbers"
-            >
-              <Users className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Team & Lines</span>
-            </button>
-          )}
-
-          {/* Inbound Simulator Launcher */}
-          <button
-            onClick={onOpenSimulation}
-            className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-md shadow-emerald-900/30 transition border border-emerald-400/20 active:scale-95"
-          >
-            <SmartphoneNfc className="h-3.5 w-3.5" />
-            <span>Simulate</span>
-          </button>
-
-          {/* Current User Badge */}
-          <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-950/70 border border-slate-800 text-xs">
-            {isOwnerOrManager ? (
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-            ) : (
-              <UserIcon className="h-3.5 w-3.5 text-blue-400 shrink-0" />
-            )}
-            <div className="leading-tight">
-              <span className="font-bold text-slate-100 block">{user.full_name}</span>
-              <span className="text-[10px] text-slate-400 block">
-                {user.role === 'OWNER' ? 'Owner' : user.role === 'MANAGER' ? 'Manager' : 'Salesman'}
-              </span>
-            </div>
+            <ChevronDown className="pointer-events-none absolute right-3 top-2.5 h-4 w-4 text-slate-400" />
           </div>
+        ) : (
+          <span className="hidden truncate text-sm font-medium text-slate-800 md:inline">{tenantName}</span>
+        )}
 
-          {/* Sign Out */}
-          <button
-            onClick={onLogout}
-            className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 border border-slate-700 hover:border-rose-500/30 transition"
-            title="Sign Out"
+        <div className="ml-auto flex items-center gap-2">
+          <span
+            className={`hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium lg:inline-flex ${
+              healthy ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+            }`}
+            title={`Database: ${health?.components?.database ?? 'unknown'}`}
           >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Logout</span>
-          </button>
+            <span className={`h-1.5 w-1.5 rounded-full ${healthy ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+            {healthy ? 'All systems operational' : 'Degraded'}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${live ? 'bg-brand-50 text-brand-700' : 'bg-slate-100 text-slate-500'}`}
+            title="Live event stream"
+          >
+            <span className="relative flex h-2 w-2">
+              {live && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-400 opacity-60" />}
+              <span className={`relative inline-flex h-2 w-2 rounded-full ${live ? 'bg-brand-600' : 'bg-slate-400'}`} />
+            </span>
+            {live ? 'Live' : 'Offline'}
+          </span>
+
+          {onLogout && (
+            <>
+              <div className="mx-1 hidden h-8 w-px bg-slate-200 sm:block" />
+              <div className="flex items-center gap-2">
+                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold text-slate-700 ring-1 ring-slate-200">
+                  {initials}
+                </div>
+                <span className="hidden text-sm font-medium text-slate-700 xl:inline">{userLabel}</span>
+                <button onClick={onLogout} className="btn-icon" title="Sign out" aria-label="Sign out">
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </header>

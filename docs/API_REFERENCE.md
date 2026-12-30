@@ -1,3 +1,5 @@
+> ⚠️ **Outdated:** this api reference describes the removed monolith (`app/`). For the current microservice stack, see `README.md` and `docs/ARCHITECTURE.md`.
+
 # ZuvoCloud REST API Reference
 
 This document provides the complete API contracts, request payloads, response schemas, and operational status codes for the ZuvoCloud WhatsApp AI Operations Platform.

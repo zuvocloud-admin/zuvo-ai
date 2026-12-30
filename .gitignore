@@ -99,3 +99,7 @@ desktop.ini
 ~$*.pptx
 
 
+.tunnel/
+
+# deploy release records / lock (scripts/deploy)
+.deploy/

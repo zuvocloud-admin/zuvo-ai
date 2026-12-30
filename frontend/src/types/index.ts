@@ -1,5 +1,3 @@
-export type UserRole = 'OWNER' | 'MANAGER' | 'WORKER';
-
 export interface TenantInfo {
   tenant_id: string;
   business_name: string;
@@ -17,25 +15,6 @@ export interface WhatsAppLineInfo {
   worker_id: string | null;
   status: string;
   has_custom_token?: boolean;
-}
-
-export interface AuthUser {
-  user_id: string;
-  tenant_id: string;
-  tenant_name: string;
-  tenant_city: string;
-  full_name: string;
-  email: string | null;
-  phone_number: string;
-  role: UserRole;
-  designation: string | null;
-  assigned_lines: WhatsAppLineInfo[];
-}
-
-export interface LoginResponse {
-  access_token: string;
-  token_type: string;
-  user: AuthUser;
 }
 
 export interface WorkerSummary {
@@ -65,6 +44,9 @@ export interface DashboardMessageItem {
   customer_name: string;
   customer_phone: string;
   created_at: string;
+  ai_status?: 'PENDING' | 'AI_PENDING' | 'EXTRACTED' | 'NEEDS_REVIEW' | 'SKIPPED' | string;
+  status?: string;
+  extraction?: Record<string, unknown> | null;
 }
 
 export interface DashboardMetrics {
@@ -111,13 +93,13 @@ export interface HealthStatus {
     database: string;
     redis_cache: string;
     meta_cloud_api: string;
+    sse_clients?: number;
   };
 }
 
 export interface RegisterBusinessPayload {
   business_name: string;
   city?: string;
-  state?: string;
   owner_name: string;
   phone_number: string;
   email?: string;
@@ -126,18 +108,19 @@ export interface RegisterBusinessPayload {
 
 export interface TeamMemberInfo {
   user_id: string;
+  worker_id: string;
   full_name: string;
   email: string | null;
-  phone_number: string;
-  role: UserRole;
-  designation: string | null;
+  phone_number: string | null;
+  role: 'OWNER' | 'MANAGER' | 'SALES_WORKER';
   is_active: boolean;
   assigned_lines_count: number;
   last_login_at: string | null;
 }
 
 export interface ManagedWhatsAppLine extends WhatsAppLineInfo {
-  display_name?: string | null;
+  label?: string | null;
+  purpose?: string | null;
   is_placeholder?: boolean;
 }
 
@@ -145,3 +128,5 @@ export interface TeamOverviewResponse {
   members: TeamMemberInfo[];
   whatsapp_lines: ManagedWhatsAppLine[];
 }
+
+export * from './phase1';

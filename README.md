@@ -1,136 +1,104 @@
-# ZuvoCloud AI Solution
-## Modular Multi-Worker WhatsApp AI Operations Platform
+# ZuvoCloud: WhatsApp AI Operations Platform
 
-ZuvoCloud is a multi-tenant, microservices-ready WhatsApp AI Operations platform engineered for Indian wholesale distributors and trading hubs (Sitapura / VKI / Mansarovar $\rightarrow$ Pan-India SME distribution).
+ZuvoCloud is a multi-tenant WhatsApp operations hub for Indian distributors. Each business connects several worker WhatsApp lines. Inbound messages are attributed to the right tenant, worker and customer. Gemini Flash-Lite classifies Hinglish, Hindi and English orders. Owners watch everything live in the Owner Command Center.
 
-It enables wholesale businesses to capture, attribute, and route high-volume WhatsApp commerce across multiple staff lines (Counter Sales, Field Reps, Godown Dispatch) into a centralized Owner Command Center without forcing workers to learn new software.
-
----
-
-## 1. Architectural Highlights
-
-* **SOLID Design Principles:** Strictly decoupled bounded contexts:
-  * `SecurityService`: HMAC-SHA256 signature verification & PII masking.
-  * `IdempotencyCache`: Distributed Redis / in-memory deduplication of Meta `wamid`.
-  * `RouterService`: Deterministic resolution of `phone_number_id` $\to$ `worker_id` $\to$ `tenant_id`.
-  * `IngestionService`: Asynchronous webhook ingestion and normalized message persistence.
-  * `MetaWhatsAppClient`: Abstract `BaseMessagingClient` handling 24-hr session and template dispatches.
-  * `DashboardService`: Gate G6 multi-worker filtering and Customer 360° unified historical thread.
-* **Config-Driven Architecture:** Unified `config/config.yaml` with environment variable overrides via Pydantic `BaseSettings`. Zero hardcoded secrets.
-* **Database Agnostic:** Works with **PostgreSQL + AsyncPG** in Docker/Production and **Async SQLite (`aiosqlite`)** for zero-dependency local testing.
-* **Docker Compose Deployment:** Production-ready multi-container stack (`fastapi`, `postgres:16-alpine`, `redis:7-alpine`).
-
----
-
-## 2. Directory Structure
+The system is event-driven: Kafka connects small single-purpose containers, and Postgres Row-Level Security enforces tenant isolation.
 
 ```
-zuvo-ai/
-├── app/
-│   ├── __init__.py
-│   ├── main.py                     # FastAPI application entrypoint & lifespan
-│   ├── core/                       # Cross-cutting infrastructure
-│   │   ├── config.py               # Pydantic BaseSettings + YAML loader
-│   │   ├── security.py             # HMAC-SHA256 verification & PII masking
-│   │   ├── database.py             # Async SQLAlchemy engine & session factory
-│   │   ├── redis.py                # Redis client & idempotency helper
-│   │   └── logging.py              # Structured logging configuration
-│   ├── models/                     # SQLAlchemy Declarative Models
-│   │   ├── tenant.py               # Multi-tenant workspace model
-│   │   ├── user.py                 # Users & Worker roles (Owner, Manager, Worker)
-│   │   ├── whatsapp_number.py      # Meta phone_number_id mapping model
-│   │   ├── customer.py             # Customer profile, ledger & credit limits
-│   │   ├── conversation.py         # Thread between customer & worker line
-│   │   ├── message.py              # Inbound/Outbound message entity
-│   │   └── audit_log.py            # Immutable audit trail
-│   ├── schemas/                    # Pydantic Schemas & DTOs
-│   │   ├── webhook.py              # Meta Cloud API Webhook payload models
-│   │   ├── message.py              # Inbound & Outbound message DTOs
-│   │   └── dashboard.py            # Gate G6 Dashboard & Worker feed DTOs
-│   ├── services/                   # Business Logic & Orchestration
-│   │   ├── router_service.py       # Single-webhook multi-number resolver
-│   │   ├── ingestion_service.py    # Webhook ingestion pipeline
-│   │   ├── whatsapp_client.py      # Outbound Meta Graph API client
-│   │   ├── dashboard_service.py    # Gate G6 filtering & analytics engine
-│   │   └── audit_service.py        # Immutable audit logging service
-│   └── api/v1/                     # API Controllers
-│       ├── router.py               # API v1 Router aggregator
-│       ├── webhook.py              # GET (Handshake) & POST (Ingestion)
-│       ├── messages.py             # Outbound dispatch & Simulation
-│       ├── dashboard.py            # Owner Command Center & Tenant feed
-│       └── health.py               # Health & Diagnostics
-├── config/
-│   └── config.yaml                 # Base configuration file
-├── scripts/
-│   ├── seed_data.py                # Seeds Jaipur distributor + 5 worker numbers
-│   └── test_webhook_simulation.py  # Simulates multi-worker inbound traffic
-├── tests/
-│   ├── conftest.py                 # Pytest async fixtures (in-memory DB)
-│   ├── test_webhook.py             # Handshake & Ingestion tests
-│   ├── test_multi_number_routing.py# Multi-number attribution tests
-│   └── test_g6_dashboard_filter.py # Gate G6 Worker & Customer 360° tests
-├── Dockerfile                      # Production container build
-├── docker-compose.yml              # Microservice stack (API + Postgres + Redis)
-├── requirements.txt                # Python dependencies
-└── .env.example                    # Environment variable template
+Meta ──▶ gateway ──▶ [inbound.message.received] ──▶ persister ──▶ Postgres (RLS)
+                                                        │
+                                       [message.persisted] ──▶ dashboard-api ──SSE──▶ frontend
+                                                        │
+                                                        ▼
+                                                    ai-router ──(Gemini Flash-Lite)
+                                                        │
+                       [ai.intent.extracted | ai.review.flagged] ──▶ persister
+frontend ──▶ dashboard-api ──▶ [outbound.reply.requested] ──▶ dispatch ──▶ Meta
+                                         [outbound.message.sent] ──▶ persister
 ```
 
----
+**Phase 1: leads, follow-ups, pricing, learning** (`docs/PHASE1_LEADS_FOLLOWUP_PLAN.md`)
 
-## 3. Quickstart & Local Execution
+```
+[ai.intent.extracted] ─▶ lead-service ─▶ leads / visit_plans / followup_tasks ─▶ [lead.updated | visit.planned]
+                      └▶ agent-worker ─▶ price/KB (zuvo-ai-rag or lexical)/example retrieval + Gemini wording ─▶ auto-send or [approval.requested]
+followup-scheduler ─(due tasks, holding replies, dormant sweep, metrics rollup)─▶ [followup.due] ─▶ agent-worker ─▶ dispatch
+dashboard approve/edit/reject ─▶ [outbound.reply.requested] + [approval.decided] ─▶ learned_examples / autonomy_stats
+```
 
-### Option A: Local Python Development
+## Layout
+
+| Path | What |
+|---|---|
+| `libs/zuvo_common/` | Shared library used by all services: events/envelope, Kafka bus, consumer contract (tenant header, idempotency, DLQ), tenancy, RLS sessions, JWT/HMAC, models |
+| `services/gateway/` | Meta webhook ingress and dev simulator |
+| `services/persister/` | The only writer of messages/customers/conversations |
+| `services/ai_router/` | Tier 0 keywords, then Gemini structured NER |
+| `services/dispatch/` | Meta Cloud API sender (24 h window, at-most-once, dry-run default) |
+| `services/dashboard_api/` | Auth, tenant-scoped reads, SSE, outbound requests |
+| `services/lead_service/` | Lead stage machine, visit plans, follow-up scheduling, opt-out |
+| `services/agent_worker/` | Pricing/FAQ answers, confidence gate, approvals, learning from decisions |
+| `services/followup_scheduler/` | Executes due follow-ups, SLA holding replies, dormant sweep, `metrics_daily` rollup |
+| `zuvo-ai-rag/` | Internal multi-tenant knowledge retrieval: Gemini embeddings + pgvector hybrid search ([README](zuvo-ai-rag/README.md)) |
+| `services/migrator/` | One-shot: DB role, Alembic migrations, routing sync, tenant bundle apply |
+| `tenants/<slug>/` | Per-business bundle: `config.yaml`, `skill.md`, `pricing.csv`, `knowledge/*.md` (copy `tenants/_template`) |
+| `frontend/` | React Owner Command Center served by nginx |
+| `config/tenant-routing.yaml` | Number → tenant → worker map (hot-reloaded) |
+| `qsr/<slug>/skill.yaml` | Per-tenant policy (intents, thresholds, guardrails, tier-0 keywords) |
+| `tests/unit`, `tests/e2e` | In-memory unit tests, and e2e tests against the running stack |
+
+## Run
+
 ```bash
-# 1. Install dependencies
-pip install -r requirements.txt
-
-# 2. Seed Jaipur test distributor (1 Tenant, 1 Owner, 5 Workers, 3 Customers)
-python scripts/seed_data.py
-
-# 3. Run automated tests (100% Pass)
-python -m pytest tests/ -v
-
-# 4. Start the FastAPI server
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+cp .env.example .env        # fill in secrets; set GEMINI_API_KEY
+./start_all.sh              # = docker compose up -d --build
+open http://localhost:3000  # owner@<slug>.demo / Zuvo@2026, or a dev identity (AUTH_DEV_LOGIN=true)
 ```
 
-Interactive API documentation will be available at: **`http://localhost:8000/docs`**
+### Onboard a new business
 
----
-
-### Option B: Docker Compose Microservices Deployment
 ```bash
-# 1. Copy environment template
-cp .env.example .env
-
-# 2. Launch full stack (FastAPI + PostgreSQL 16 + Redis 7)
-docker compose up -d --build
-
-# 3. Verify health
-curl http://localhost:8000/api/v1/health
+cp -r tenants/_template tenants/my-shop      # edit config.yaml (tenant id/slug, numbers, workers, follow-up rules), skill.md, pricing.csv, knowledge/
+python3 scripts/onboard_tenant.py tenants/my-shop --validate
+python3 scripts/onboard_tenant.py tenants/my-shop --apply --password owner@my-shop.demo=ChangeMe1   # idempotent
+# or simply: docker compose up migrator   (applies every bundle under tenants/)
 ```
 
----
+Every reply starts as a **draft for approval**. A topic auto-sends only after enough owner approvals (`learning.min_examples_before_auto`).
+To change prices, edit the bundle's `pricing.csv`; the migrator re-applies it on each run.
 
-## 4. API Endpoints Overview
+Host ports:
+- `3000`: UI
+- `8000`: gateway, the Meta webhook / ngrok target
+- `127.0.0.1:8001`: dashboard-api, for `npm run dev`
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/v1/health` | Healthcheck for DB, Redis, and App |
-| `GET` | `/api/v1/whatsapp/webhook` | Meta Webhook Verification challenge handshake |
-| `POST` | `/api/v1/whatsapp/webhook` | Meta Inbound Webhook event ingestion |
-| `POST` | `/api/v1/messages/send` | Send outbound WhatsApp message via Meta Graph API |
-| `POST` | `/api/v1/messages/simulate-inbound` | Simulate customer message to test worker routing |
-| `GET` | `/api/v1/dashboard/feed` | Owner Command Center feed (Gate G6 filtering) |
-| `GET` | `/api/v1/dashboard/tenants` | List registered business tenants & worker lines |
+Postgres, Redis and Kafka are internal only.
 
----
+## Deploy to AWS
 
-## 5. Gate G6 Verification (Multi-Worker Isolation vs Customer 360°)
+Step-by-step guide (machine choice, costs, build, deploy, go-live): [docs/aws-deployment-guide.md](docs/aws-deployment-guide.md).
 
-* **Worker-Level Isolation:**
-  `GET /api/v1/dashboard/feed?tenant_id={id}&worker_id={worker_id}`  
-  $\implies$ Returns only messages handled on that worker's assigned WhatsApp line.
-* **Customer 360° Unified Timeline:**
-  `GET /api/v1/dashboard/feed?tenant_id={id}&customer_phone=+919414099999`  
-  $\implies$ Aggregates all interactions the customer had across all 5 staff numbers into one chronological timeline.
+## Test
+
+```bash
+pip install -e libs/zuvo_common fastapi httpx pytest pytest-asyncio
+pytest                                          # unit tests (no Docker needed)
+set -a; . ./.env; set +a
+ZUVO_E2E_URL=http://localhost:3000 pytest tests/e2e   # needs the stack running
+python3 scripts/e2e_phase1.py                   # Phase 1 flow: login, ad lead, price approval, learning, visit, follow-ups, opt-out, isolation
+python3 scripts/e2e_rag.py [--rag-down]         # FAQ via zuvo-ai-rag on Alpha; --rag-down checks lexical fallback
+python3 scripts/e2e_local.py                    # hop-by-hop trace of one Meta-signed message (no public URL needed)
+python3 scripts/e2e_local.py --text "Payment RTGS kar diya" --line PNID_003
+scripts/cf_tunnel.sh start [--new]                # public HTTPS URL for the gateway only (Cloudflare quick tunnel; works behind HTTPS_PROXY)
+scripts/cf_tunnel.sh status | stop
+```
+
+## Security notes
+
+- Secrets live only in `.env`, which is gitignored. Compose has no secret defaults.
+- Services connect as `zuvo_app` (NOBYPASSRLS), and every query runs with `app.current_tenant` set.
+- Webhook HMAC verification is on by default. The simulator and dev login are dev-only flags.
+- `META_DRY_RUN=true` by default, so no real WhatsApp sends happen until you turn it off.
+- Earlier commits contained Meta secrets. Rotate them in Meta Business Manager.
+
+See `docs/ARCHITECTURE.md` and `docs/INTEGRATION_PLAN_QSR_AGENT.md`.
