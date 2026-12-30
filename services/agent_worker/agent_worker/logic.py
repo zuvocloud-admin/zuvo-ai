@@ -90,6 +90,22 @@ def _valid_until_text(items: Sequence[dict]) -> str:
     return f" (valid till {date.fromisoformat(str(dates[0])).strftime('%d %b %Y')})"
 
 
+_CATALOG_PATTERNS = re.compile(
+    r"\b(all\s+(the\s+)?(items?|products?|furniture|options?|prices?|rates?)|"
+    r"list\s+of\s+(all\s+)?(\w+\s+)?(items?|products?|furniture|options?)|"
+    r"price\s*list|rate\s*list|catalog(ue)?|full\s+list|"
+    r"what\s+(all\s+)?(items?|products?|furniture)\s+(do\s+you\s+have|are\s+available)|"
+    r"saar[ei]\s+(items?|products?|furniture|rate|price)|"
+    r"sab(hi)?\s+(items?|products?|furniture|rate|price)|"
+    r"kya\s+kya\s+(hai|milta|available))\b",
+    re.IGNORECASE,
+)
+
+
+def _is_catalog_request(text: str) -> bool:
+    return bool(_CATALOG_PATTERNS.search(text or ""))
+
+
 def price_proposal(cfg: TenantConfig, items: Sequence[dict], x: Extraction, message_text: str, today: date,
                    examples: Sequence[dict] = ()) -> Proposal:
     pq = x.price_query
@@ -103,6 +119,33 @@ def price_proposal(cfg: TenantConfig, items: Sequence[dict], x: Extraction, mess
         reasons.append("discount_request")
     cur = cfg.tenant.currency
     if not good:
+        # Handle broad "list of all items / price list / catalog" requests with the grounded active price list.
+        if _is_catalog_request(message_text) or _is_catalog_request(query):
+            priced = [i for i in items if price_text(i, cur) is not None][:12]
+            if priced:
+                lines = [
+                    f"{i['name']}: {price_text(i, cur)}" + (f" per {i['unit']}" if i.get("unit") not in (None, "", "unit", "piece") else "")
+                    for i in priced
+                ]
+                stale = min((staleness_factor(i.get("valid_until"), today) for i in priced), default=0.0)
+                if stale == 0.0:
+                    reasons.append("stale_price")
+                disclaimer = render(cfg.pricing.disclaimer, {"valid_until_text": _valid_until_text(priced)})
+                text = "\n".join(
+                    ["Here are our available items and indicative prices:", *[f"• {l}" for l in lines]]
+                    + ([disclaimer] if disclaimer else [])
+                    + ["Which item would you like more details or photos for?"]
+                )
+                return Proposal(
+                    "price",
+                    "price:catalog",
+                    text,
+                    round(x.confidence * stale, 3),
+                    reasons,
+                    {"query": query, "skus": [i["sku"] for i in priced], "catalog": True},
+                    facts=lines + ([disclaimer] if disclaimer else []),
+                    allowed_texts=[disclaimer],
+                )
         reasons.append("price_missing")  # nothing grounded to send: always a human decision
         return Proposal("price", "price:unknown", cfg.agent.holding_reply, 0.0, reasons,
                         {"query": query, "matches": [m.item.get("sku") for m in matches[:3]]})

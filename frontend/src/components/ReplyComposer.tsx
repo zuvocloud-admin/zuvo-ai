@@ -5,6 +5,7 @@ import { WhatsAppLineInfo } from '../types';
 interface ReplyComposerProps {
   lines: WhatsAppLineInfo[];
   recipientPhone: string;
+  preferredNumberId?: string;
   onSendMessage: (payload: { recipient_phone: string; message_text: string; sender_number_id?: string }) => Promise<void>;
 }
 
@@ -15,8 +16,8 @@ const TEMPLATES = [
   { label: 'Dispatched', text: 'Vehicle dispatch ho chuka hai. Driver contact details bhej rahe hain.' },
 ];
 
-export const ReplyComposer: React.FC<ReplyComposerProps> = ({ lines, recipientPhone, onSendMessage }) => {
-  const [selectedNumberId, setSelectedNumberId] = useState<string>(lines[0]?.number_id || '');
+export const ReplyComposer: React.FC<ReplyComposerProps> = ({ lines, recipientPhone, preferredNumberId, onSendMessage }) => {
+  const [selectedNumberId, setSelectedNumberId] = useState<string>(preferredNumberId || lines[0]?.number_id || '');
   const [targetPhone, setTargetPhone] = useState<string>(recipientPhone || '919916395385');
   const [messageText, setMessageText] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -25,6 +26,13 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({ lines, recipientPh
   React.useEffect(() => {
     if (recipientPhone) setTargetPhone(recipientPhone);
   }, [recipientPhone]);
+
+  // Auto-select the WhatsApp line that the active customer actually messaged (prevents 24h window mismatch).
+  React.useEffect(() => {
+    if (preferredNumberId && lines.some((l) => l.number_id === preferredNumberId)) {
+      setSelectedNumberId(preferredNumberId);
+    }
+  }, [preferredNumberId, recipientPhone, lines]);
 
   React.useEffect(() => {
     if (lines.length > 0 && (!selectedNumberId || !lines.some((l) => l.number_id === selectedNumberId))) {

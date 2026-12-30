@@ -200,7 +200,24 @@ export const InboxView: React.FC<{ messageTick: number }> = ({ messageTick }) =>
 
         <section className="card flex h-[640px] flex-col overflow-hidden lg:col-span-6 lg:h-auto lg:min-h-0">
           <ChatTimeline messages={feedData?.messages || []} selectedCustomerPhone={activeCustomerPhone} />
-          <ReplyComposer lines={activeLines} recipientPhone={activeCustomerPhone || ''} onSendMessage={handleSendOutbound} />
+          <ReplyComposer
+            lines={activeLines}
+            recipientPhone={activeCustomerPhone || ''}
+            preferredNumberId={(() => {
+              if (!activeCustomerPhone || !feedData) return undefined;
+              const lastInbound = feedData.messages.find(
+                (m) => m.direction === 'INBOUND' && (m.customer_phone === activeCustomerPhone || m.sender_phone === activeCustomerPhone)
+              );
+              if (!lastInbound) return undefined;
+              const matched = activeLines.find(
+                (l) =>
+                  (lastInbound.worker_phone && l.display_phone_number === lastInbound.worker_phone) ||
+                  (lastInbound.worker_id && l.worker_id === lastInbound.worker_id)
+              );
+              return matched?.number_id;
+            })()}
+            onSendMessage={handleSendOutbound}
+          />
         </section>
 
         <div className="lg:col-span-3 lg:min-h-0">

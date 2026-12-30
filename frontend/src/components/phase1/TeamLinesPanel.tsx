@@ -180,18 +180,35 @@ export const TeamLinesPanel: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <SectionCard title="Team members (Owner only)">
-          <form onSubmit={onAddMember} className="grid grid-cols-2 gap-2 border-b border-slate-100 p-4">
-            <input required className="field" placeholder="Full name" value={mName} onChange={(e) => setMName(e.target.value)} />
-            <input required className="field" placeholder="Mobile (e.g. 9829012345)" value={mPhone} onChange={(e) => setMPhone(e.target.value)} />
-            <input type="email" className="field" placeholder="Email (optional)" value={mEmail} onChange={(e) => setMEmail(e.target.value)} />
-            <input required type="password" minLength={6} className="field" placeholder="Temp password (6+ chars)" value={mPassword} onChange={(e) => setMPassword(e.target.value)} />
-            <select className="field" value={mRole} onChange={(e) => setMRole(e.target.value as 'SALES_WORKER' | 'MANAGER')}>
-              <option value="SALES_WORKER">Sales worker (isolated line)</option>
-              <option value="MANAGER">Manager (all lines)</option>
-            </select>
-            <button type="submit" disabled={busy} className="btn-primary justify-center">
-              <UserPlus className="h-4 w-4" /> Add member
-            </button>
+          <form onSubmit={onAddMember} className="grid grid-cols-2 gap-3 border-b border-slate-100 p-4">
+            <label className="space-y-1 text-xs">
+              <span className="font-medium text-slate-600">Full name *</span>
+              <input required className="field" placeholder="e.g. Dilip Saini" value={mName} onChange={(e) => setMName(e.target.value)} />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-medium text-slate-600">Mobile number *</span>
+              <input required className="field" placeholder="e.g. 9829012345" value={mPhone} onChange={(e) => setMPhone(e.target.value)} />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-medium text-slate-600">Email (optional)</span>
+              <input type="email" className="field" placeholder="name@business.com" value={mEmail} onChange={(e) => setMEmail(e.target.value)} />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-medium text-slate-600">Login password (6+ chars) *</span>
+              <input required type="password" minLength={6} className="field" placeholder="Create temp password" value={mPassword} onChange={(e) => setMPassword(e.target.value)} />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-medium text-slate-600">Role</span>
+              <select className="field" value={mRole} onChange={(e) => setMRole(e.target.value as 'SALES_WORKER' | 'MANAGER')}>
+                <option value="SALES_WORKER">Sales worker (isolated line)</option>
+                <option value="MANAGER">Manager (all lines)</option>
+              </select>
+            </label>
+            <div className="flex items-end">
+              <button type="submit" disabled={busy} className="btn-primary w-full justify-center">
+                <UserPlus className="h-4 w-4" /> Add member
+              </button>
+            </div>
           </form>
           <ul className="divide-y divide-slate-100">
             {members.map((m) => (
@@ -231,15 +248,33 @@ export const TeamLinesPanel: React.FC = () => {
         </SectionCard>
 
         <SectionCard title="WhatsApp Cloud API lines">
-          <form onSubmit={onAddLine} className="grid grid-cols-2 gap-2 border-b border-slate-100 p-4">
-            <input required className="field" placeholder="Display phone (919916395385)" value={lPhone} onChange={(e) => setLPhone(e.target.value)} />
-            <input className="field" placeholder="Meta Phone Number ID" value={lPnid} onChange={(e) => setLPnid(e.target.value)} />
-            <input className="field" placeholder="WABA / Messaging Account ID" value={lWaba} onChange={(e) => setLWaba(e.target.value)} />
-            <input className="field" placeholder="Label (e.g. Showroom)" value={lLabel} onChange={(e) => setLLabel(e.target.value)} />
-            <select className="field" value={lWorker} onChange={(e) => setLWorker(e.target.value)}>
-              {members.map((m) => <option key={m.worker_id} value={m.worker_id}>{m.full_name}</option>)}
-            </select>
-            <input type="password" className="field" placeholder="Custom token (optional, encrypted)" value={lToken} onChange={(e) => setLToken(e.target.value)} />
+          <form onSubmit={onAddLine} className="grid grid-cols-2 gap-3 border-b border-slate-100 p-4">
+            <label className="space-y-1 text-xs">
+              <span className="font-medium text-slate-600">Display phone number *</span>
+              <input required className="field font-mono" placeholder="e.g. 918239790941" value={lPhone} onChange={(e) => setLPhone(e.target.value)} />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-medium text-slate-600">Meta Phone Number ID</span>
+              <input className="field font-mono" placeholder="15-16 digit Meta ID" value={lPnid} onChange={(e) => setLPnid(e.target.value)} />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-medium text-slate-600">WABA / Messaging Account ID</span>
+              <input className="field font-mono" placeholder="Meta WABA ID" value={lWaba} onChange={(e) => setLWaba(e.target.value)} />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-medium text-slate-600">Label / friendly name</span>
+              <input className="field" placeholder="e.g. Dilip Saini" value={lLabel} onChange={(e) => setLLabel(e.target.value)} />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-medium text-slate-600">Assigned team member</span>
+              <select className="field" value={lWorker} onChange={(e) => setLWorker(e.target.value)}>
+                {members.map((m) => <option key={m.worker_id} value={m.worker_id}>{m.full_name}</option>)}
+              </select>
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-medium text-slate-600">Custom access token (optional)</span>
+              <input type="password" className="field" placeholder="Encrypted per-WABA token" value={lToken} onChange={(e) => setLToken(e.target.value)} />
+            </label>
             <button type="submit" disabled={busy} className="btn-primary col-span-2 justify-center">
               <Plus className="h-4 w-4" /> Connect WhatsApp line
             </button>
