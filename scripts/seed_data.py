@@ -66,7 +66,29 @@ async def seed():
             return existing_tenant.id
 
         # 1. Create Business Tenant
+        tenant = Tenant(
+            business_name="Jaipur Hardware & Sanitary Distributors",
+            legal_entity_name="Jaipur Hardware & Sanitary Distributors Pvt. Ltd.",
+            city="Jaipur",
+            state="Rajasthan",
+            currency="INR",
+            is_active=True
+        )
+        db.add(tenant)
+        await db.flush()
 
+        # 2. Create Business Owner
+        owner = User(
+            tenant_id=tenant.id,
+            full_name="Sanjay Agarwal",
+            phone_number="+919829000000",
+            role="OWNER",
+            designation="Managing Partner"
+        )
+        db.add(owner)
+        await db.flush()
+
+        # 3. Create Workers & Map WhatsApp Lines
         created_workers = []
         for name, phone, pnid, designation in workers_data:
             worker = User(

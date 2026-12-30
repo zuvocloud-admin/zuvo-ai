@@ -1,20 +1,35 @@
 from datetime import datetime
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth import CurrentUser, decrypt_secret, get_current_user
 from app.core.database import get_db
-from app.models.tenant import Tenant
-from app.models.whatsapp_number import WhatsAppNumber
-from app.models.customer import Customer
 from app.models.conversation import Conversation
+from app.models.customer import Customer
 from app.models.message import Message
-from typing import Optional
-from app.schemas.message import OutboundTextMessageRequest, MessageDispatchResult, SimulateInboundRequest
-from app.schemas.webhook import MetaWebhookPayload, Entry, Change, Value, Metadata, Contact, ContactProfile, WebhookMessage, TextContent
-from app.services.whatsapp_client import whatsapp_client
-from app.services.ingestion_service import IngestionService
+from app.models.whatsapp_number import WhatsAppNumber
+from app.schemas.message import (
+    MessageDispatchResult,
+    OutboundTextMessageRequest,
+    SimulateInboundRequest,
+)
+from app.schemas.webhook import (
+    Change,
+    Contact,
+    ContactProfile,
+    Entry,
+    MetaWebhookPayload,
+    Metadata,
+    TextContent,
+    Value,
+    WebhookMessage,
+)
 from app.services.audit_service import AuditService
-from app.core.logging import logger
+from app.services.ingestion_service import IngestionService
+from app.services.whatsapp_client import MetaWhatsAppClient, whatsapp_client
 
 router = APIRouter(prefix="/messages", tags=["Messages & Dispatch"])
 
@@ -22,87 +37,95 @@ router = APIRouter(prefix="/messages", tags=["Messages & Dispatch"])
 @router.post("/send", response_model=MessageDispatchResult, summary="Send Outbound WhatsApp Message")
 async def send_outbound_message(
     req: OutboundTextMessageRequest,
-    tenant_id: Optional[str] = None,
-    db: AsyncSession = Depends(get_db)
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
-    Sends an outbound WhatsApp message to a customer and persists it to the conversation thread.
+    Sends an outbound WhatsApp message using either the line's own per-WABA token
+    (when configured) or the global system user token.
+    - OWNER / MANAGER: may send from any active line in their tenant.
+    - WORKER (Salesman): may send ONLY from their own assigned WhatsApp line(s).
     """
-    # 1. Resolve Tenant & Sender Line
-    if not tenant_id:
-        if req.sender_number_id:
-            wn_find = await db.execute(
-                select(WhatsAppNumber).where(
-                    (WhatsAppNumber.id == req.sender_number_id) | (WhatsAppNumber.meta_phone_number_id == req.sender_number_id)
-                )
-            )
-            found_wn = wn_find.scalar_one_or_none()
-            if found_wn:
-                tenant_id = found_wn.tenant_id
-        
-        if not tenant_id:
-            t_res = await db.execute(select(Tenant).where(Tenant.is_active == True).limit(1))
-            first_t = t_res.scalar_one_or_none()
-            if first_t:
-                tenant_id = first_t.id
-            else:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active business tenant found")
+    tenant_id = current_user.tenant_id
 
-    stmt = select(WhatsAppNumber).where(WhatsAppNumber.tenant_id == tenant_id, WhatsAppNumber.status == "ACTIVE")
+    stmt = select(WhatsAppNumber).where(
+        WhatsAppNumber.tenant_id == tenant_id,
+        WhatsAppNumber.status == "ACTIVE",
+    )
     if req.sender_number_id:
         stmt = stmt.where(
-            (WhatsAppNumber.id == req.sender_number_id) | (WhatsAppNumber.meta_phone_number_id == req.sender_number_id)
+            (WhatsAppNumber.id == req.sender_number_id)
+            | (WhatsAppNumber.meta_phone_number_id == req.sender_number_id)
         )
-    
-    res = await db.execute(stmt)
-    wa_number = res.scalars().first()
+    elif not current_user.is_owner_or_manager:
+        stmt = stmt.where(WhatsAppNumber.assigned_user_id == current_user.user_id)
 
+    wa_number = (await db.execute(stmt)).scalars().first()
     if not wa_number:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active sender WhatsApp line not found for tenant")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Active sender WhatsApp line not found for your account",
+        )
 
-    # Standardize recipient phone format
-    clean_phone = req.recipient_phone.replace(" ", "").replace("-", "").strip()
-    clean_with_plus = clean_phone if clean_phone.startswith("+") else f"+{clean_phone}"
+    if not current_user.is_owner_or_manager and wa_number.assigned_user_id != current_user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only send replies from your own assigned WhatsApp line",
+        )
+
+    clean_phone = (
+        req.recipient_phone.replace(" ", "")
+        .replace("-", "")
+        .replace("(", "")
+        .replace(")", "")
+        .strip()
+    )
     clean_without_plus = clean_phone.replace("+", "")
+    if clean_without_plus.isdigit() and len(clean_without_plus) == 10:
+        clean_without_plus = f"91{clean_without_plus}"
+        clean_phone = f"+{clean_without_plus}"
+    clean_with_plus = clean_phone if clean_phone.startswith("+") else f"+{clean_phone}"
 
-    # 2. Dispatch via Meta WhatsApp Client
-    dispatch_res = await whatsapp_client.send_text_message(
+    # Per-WABA token support (falls back to global MetaWhatsAppClient)
+    custom_token = decrypt_secret(wa_number.access_token_encrypted)
+    client = MetaWhatsAppClient(token=custom_token) if custom_token else whatsapp_client
+
+    dispatch_res = await client.send_text_message(
         phone_number_id=wa_number.meta_phone_number_id,
         recipient_phone=clean_without_plus,
-        text_body=req.message_text
+        text_body=req.message_text,
     )
 
     if not dispatch_res.success:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=dispatch_res.error_message or "Failed to dispatch message")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=dispatch_res.error_message or "Failed to dispatch message",
+        )
 
-    # 3. Resolve Customer & Conversation
+    # Resolve Customer & Conversation
     stmt_cust = select(Customer).where(
         Customer.tenant_id == tenant_id,
-        (Customer.primary_phone == clean_phone) | 
-        (Customer.primary_phone == clean_with_plus) | 
-        (Customer.primary_phone == clean_without_plus)
+        (Customer.primary_phone == clean_phone)
+        | (Customer.primary_phone == clean_with_plus)
+        | (Customer.primary_phone == clean_without_plus),
     )
-    res_cust = await db.execute(stmt_cust)
-    customer = res_cust.scalar_one_or_none()
-
+    customer = (await db.execute(stmt_cust)).scalar_one_or_none()
     if not customer:
         customer = Customer(
             tenant_id=tenant_id,
             company_name=f"Customer {clean_phone}",
-            primary_phone=clean_phone
+            primary_phone=clean_phone,
         )
         db.add(customer)
         await db.flush()
 
     stmt_conv = select(Conversation).where(
         Conversation.whatsapp_number_id == wa_number.id,
-        (Conversation.customer_phone == clean_phone) | 
-        (Conversation.customer_phone == clean_with_plus) | 
-        (Conversation.customer_phone == clean_without_plus)
+        (Conversation.customer_phone == clean_phone)
+        | (Conversation.customer_phone == clean_with_plus)
+        | (Conversation.customer_phone == clean_without_plus),
     )
-    res_conv = await db.execute(stmt_conv)
-    conv = res_conv.scalar_one_or_none()
-
+    conv = (await db.execute(stmt_conv)).scalar_one_or_none()
     if not conv:
         conv = Conversation(
             tenant_id=tenant_id,
@@ -110,14 +133,13 @@ async def send_outbound_message(
             customer_id=customer.id,
             customer_phone=clean_phone,
             status="OPEN",
-            last_message_at=datetime.utcnow()
+            last_message_at=datetime.utcnow(),
         )
         db.add(conv)
         await db.flush()
     else:
         conv.last_message_at = datetime.utcnow()
 
-    # 4. Store Outbound Message Record
     wamid = dispatch_res.wamid or f"wamid.OUT_{int(datetime.utcnow().timestamp())}"
     db_msg = Message(
         tenant_id=tenant_id,
@@ -130,11 +152,10 @@ async def send_outbound_message(
         recipient_phone=clean_phone,
         message_type="text",
         raw_content=req.message_text,
-        status="SENT"
+        status="SENT",
     )
     db.add(db_msg)
-    
-    # 5. Audit Log
+
     await AuditService.log_event(
         db=db,
         tenant_id=tenant_id,
@@ -142,42 +163,64 @@ async def send_outbound_message(
         action="DISPATCH_OUTBOUND_MESSAGE",
         entity_type="message",
         entity_id=db_msg.id,
-        details={"to": clean_phone, "content": req.message_text[:100], "wamid": wamid}
+        details={
+            "by_user_id": current_user.user_id,
+            "by_role": current_user.role,
+            "to": clean_phone,
+            "from_line": wa_number.id,
+            "wamid": wamid,
+        },
     )
 
     await db.commit()
     return dispatch_res
 
 
-@router.post("/simulate-inbound", summary="Simulate Inbound Customer WhatsApp Message (Testing)")
+@router.post("/simulate-inbound", summary="Simulate Inbound Customer WhatsApp Message (Demo/Testing)")
 async def simulate_inbound_message(
     req: SimulateInboundRequest,
-    db: AsyncSession = Depends(get_db)
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
-    """
-    Helper endpoint to simulate an inbound Meta WhatsApp webhook payload.
-    Useful for testing Gate G6 and multi-worker routing without active Meta webhook callbacks.
-    """
+    wn = (
+        await db.execute(
+            select(WhatsAppNumber).where(
+                WhatsAppNumber.tenant_id == current_user.tenant_id,
+                WhatsAppNumber.meta_phone_number_id == req.phone_number_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not wn:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Target WhatsApp line not found in your business",
+        )
+    if not current_user.is_owner_or_manager and wn.assigned_user_id != current_user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only simulate inbound messages on your own assigned line",
+        )
+
     simulated_wamid = f"wamid.SIM_{req.sender_phone}_{int(datetime.utcnow().timestamp() * 1000)}"
-    
+
     simulated_payload = MetaWebhookPayload(
         object="whatsapp_business_account",
         entry=[
             Entry(
-                id="WHATSAPP_BUSINESS_ACCOUNT_ID_SIM",
+                id=wn.waba_id or "WHATSAPP_BUSINESS_ACCOUNT_ID_SIM",
                 changes=[
                     Change(
                         field="messages",
                         value=Value(
                             messaging_product="whatsapp",
                             metadata=Metadata(
-                                display_phone_number="+91-TEST-LINE",
-                                phone_number_id=req.phone_number_id
+                                display_phone_number=wn.display_phone_number,
+                                phone_number_id=req.phone_number_id,
                             ),
                             contacts=[
                                 Contact(
                                     profile=ContactProfile(name=req.sender_name),
-                                    wa_id=req.sender_phone
+                                    wa_id=req.sender_phone,
                                 )
                             ],
                             messages=[
@@ -186,14 +229,14 @@ async def simulate_inbound_message(
                                     id=simulated_wamid,
                                     timestamp=str(int(datetime.utcnow().timestamp())),
                                     type="text",
-                                    text=TextContent(body=req.message_text)
+                                    text=TextContent(body=req.message_text),
                                 )
-                            ]
-                        )
+                            ],
+                        ),
                     )
-                ]
+                ],
             )
-        ]
+        ],
     )
 
     results = await IngestionService.process_webhook_payload(db, simulated_payload)

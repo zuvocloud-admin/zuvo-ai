@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from typing import Optional, Dict, Any
+import uuid
 import httpx
 from app.core.config import settings
 from app.core.logging import logger
@@ -49,7 +50,7 @@ class MetaWhatsAppClient(BaseMessagingClient):
         """
         # If in mock testing mode or token is placeholder, simulate successful dispatch
         if self.token.startswith("mock_") or settings.app.env == "test":
-            simulated_wamid = f"wamid.SIMULATED_{recipient_phone}_{int(httpx._utils.get_environment_proxies().get('time', 0)) or 1001}"
+            simulated_wamid = f"wamid.SIMULATED_{recipient_phone}_{uuid.uuid4().hex}"
             logger.info(f"[SIMULATED OUTBOUND] To={recipient_phone} From={phone_number_id}: '{text_body}'")
             return MessageDispatchResult(
                 success=True,
@@ -63,6 +64,18 @@ class MetaWhatsAppClient(BaseMessagingClient):
         if not str(phone_number_id).isdigit():
             actual_phone_number_id = settings.whatsapp.phone_number_id or "1312713255253790"
 
+        # Normalize recipient phone (auto-prefix bare 10-digit Indian numbers with 91)
+        clean_recipient = (
+            recipient_phone.replace("+", "")
+            .replace("-", "")
+            .replace(" ", "")
+            .replace("(", "")
+            .replace(")", "")
+            .strip()
+        )
+        if clean_recipient.isdigit() and len(clean_recipient) == 10:
+            clean_recipient = f"91{clean_recipient}"
+
         url = f"{self.base_url}/{self.api_version}/{actual_phone_number_id}/messages"
         headers = {
             "Authorization": f"Bearer {self.token}",
@@ -71,7 +84,7 @@ class MetaWhatsAppClient(BaseMessagingClient):
         payload = {
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
-            "to": recipient_phone.replace("+", "").replace("-", "").strip(),
+            "to": clean_recipient,
             "type": "text",
             "text": {"body": text_body}
         }

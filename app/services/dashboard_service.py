@@ -6,19 +6,21 @@ from app.models.tenant import Tenant
 from app.models.user import User
 from app.models.whatsapp_number import WhatsAppNumber
 from app.models.customer import Customer
+from app.models.conversation import Conversation
 from app.models.message import Message
 from app.schemas.dashboard import (
     DashboardFeedResponse,
     DashboardMetrics,
     WorkerSummary,
-    DashboardMessageItem
+    DashboardMessageItem,
 )
-from app.core.logging import logger
 
 
 class DashboardService:
     """
-    Implements Owner Command Center and Gate G6 Multi-Worker / Customer 360° views.
+    Implements Owner Command Center and role-scoped Salesman Inbox views.
+    When `scoped_worker_id` is provided (WORKER role), ALL lists, metrics,
+    and messages are strictly isolated to that salesman's assigned line(s).
     """
 
     @staticmethod
@@ -28,21 +30,47 @@ class DashboardService:
         worker_id: Optional[str] = None,
         customer_id: Optional[str] = None,
         customer_phone: Optional[str] = None,
+        scoped_worker_id: Optional[str] = None,
         limit: int = 50,
-        offset: int = 0
+        offset: int = 0,
     ) -> DashboardFeedResponse:
+        # Strict RBAC override: a scoped worker can never query outside their own ID
+        effective_worker_id = scoped_worker_id or worker_id
+
         # 1. Fetch Tenant Profile
         tenant = await db.get(Tenant, tenant_id)
         business_name = tenant.business_name if tenant else "Unknown Business"
 
-        # 2. Fetch Active Workers & Line Summaries
+        # 2. Fetch Active Workers & Line Summaries (scoped for WORKER role)
         stmt_workers = (
             select(User)
             .where(User.tenant_id == tenant_id, User.is_active == True)
             .options(selectinload(User.assigned_numbers))
         )
-        res_workers = await db.execute(stmt_workers)
-        workers_list = res_workers.scalars().all()
+        if scoped_worker_id:
+            stmt_workers = stmt_workers.where(User.id == scoped_worker_id)
+        workers_list = (await db.execute(stmt_workers)).scalars().all()
+
+        # Per-worker message & conversation counts
+        msg_counts_rows = (
+            await db.execute(
+                select(WhatsAppNumber.assigned_user_id, func.count(Message.id))
+                .join(Message, Message.whatsapp_number_id == WhatsAppNumber.id)
+                .where(Message.tenant_id == tenant_id)
+                .group_by(WhatsAppNumber.assigned_user_id)
+            )
+        ).all()
+        msg_count_by_worker = {uid: cnt for uid, cnt in msg_counts_rows if uid}
+
+        conv_counts_rows = (
+            await db.execute(
+                select(WhatsAppNumber.assigned_user_id, func.count(Conversation.id))
+                .join(Conversation, Conversation.whatsapp_number_id == WhatsAppNumber.id)
+                .where(Conversation.tenant_id == tenant_id)
+                .group_by(WhatsAppNumber.assigned_user_id)
+            )
+        ).all()
+        conv_count_by_worker = {uid: cnt for uid, cnt in conv_counts_rows if uid}
 
         worker_summaries: List[WorkerSummary] = []
         for w in workers_list:
@@ -54,31 +82,31 @@ class DashboardService:
                     designation=w.designation,
                     phone_number=w.phone_number,
                     meta_phone_number_id=assigned_num.meta_phone_number_id if assigned_num else "N/A",
-                    total_messages_today=0,  # Will be populated
-                    active_conversations_count=0
+                    total_messages_today=msg_count_by_worker.get(w.id, 0),
+                    active_conversations_count=conv_count_by_worker.get(w.id, 0),
                 )
             )
 
-        # 3. Build Dynamic Filtering Query (Gate G6)
+        # 3. Build Dynamic Filtering Query
         stmt_msg = (
             select(Message)
             .where(Message.tenant_id == tenant_id)
             .options(
                 selectinload(Message.customer),
-                selectinload(Message.whatsapp_number).selectinload(WhatsAppNumber.assigned_user)
+                selectinload(Message.whatsapp_number).selectinload(WhatsAppNumber.assigned_user),
             )
             .order_by(desc(Message.created_at))
             .limit(limit)
             .offset(offset)
         )
 
-        # Apply Gate G6 Filter 1: Worker Isolation
-        if worker_id:
+        # Filter 1: Worker Isolation
+        if effective_worker_id:
             stmt_msg = stmt_msg.join(Message.whatsapp_number).where(
-                WhatsAppNumber.assigned_user_id == worker_id
+                WhatsAppNumber.assigned_user_id == effective_worker_id
             )
 
-        # Apply Gate G6 Filter 2: Customer 360° Unified View
+        # Filter 2: Customer 360° Unified View
         if customer_id:
             stmt_msg = stmt_msg.where(Message.customer_id == customer_id)
         elif customer_phone:
@@ -86,8 +114,7 @@ class DashboardService:
                 (Message.sender_phone == customer_phone) | (Message.recipient_phone == customer_phone)
             )
 
-        res_msg = await db.execute(stmt_msg)
-        messages = res_msg.scalars().all()
+        messages = (await db.execute(stmt_msg)).scalars().all()
 
         message_items: List[DashboardMessageItem] = []
         for m in messages:
@@ -111,21 +138,56 @@ class DashboardService:
                     worker_phone=wa_num.display_phone_number if wa_num else None,
                     customer_id=cust.id if cust else None,
                     customer_name=cust.company_name if cust else "Unknown",
-                    customer_phone=cust.primary_phone if cust else (m.sender_phone if m.direction == "INBOUND" else m.recipient_phone),
-                    created_at=m.created_at
+                    customer_phone=cust.primary_phone
+                    if cust
+                    else (m.sender_phone if m.direction == "INBOUND" else m.recipient_phone),
+                    created_at=m.created_at,
                 )
             )
 
-        # 4. Aggregate Metrics
-        total_inbound = await db.scalar(
-            select(func.count(Message.id)).where(Message.tenant_id == tenant_id, Message.direction == "INBOUND")
-        ) or 0
-        total_outbound = await db.scalar(
-            select(func.count(Message.id)).where(Message.tenant_id == tenant_id, Message.direction == "OUTBOUND")
-        ) or 0
-        active_customers = await db.scalar(
-            select(func.count(Customer.id)).where(Customer.tenant_id == tenant_id)
-        ) or 0
+        # 4. Aggregate Metrics (strictly scoped when WORKER logs in)
+        if scoped_worker_id:
+            total_inbound = await db.scalar(
+                select(func.count(Message.id))
+                .join(Message.whatsapp_number)
+                .where(
+                    Message.tenant_id == tenant_id,
+                    Message.direction == "INBOUND",
+                    WhatsAppNumber.assigned_user_id == scoped_worker_id,
+                )
+            ) or 0
+            total_outbound = await db.scalar(
+                select(func.count(Message.id))
+                .join(Message.whatsapp_number)
+                .where(
+                    Message.tenant_id == tenant_id,
+                    Message.direction == "OUTBOUND",
+                    WhatsAppNumber.assigned_user_id == scoped_worker_id,
+                )
+            ) or 0
+            active_customers = await db.scalar(
+                select(func.count(func.distinct(Message.customer_id)))
+                .join(Message.whatsapp_number)
+                .where(
+                    Message.tenant_id == tenant_id,
+                    Message.customer_id.is_not(None),
+                    WhatsAppNumber.assigned_user_id == scoped_worker_id,
+                )
+            ) or 0
+        else:
+            total_inbound = await db.scalar(
+                select(func.count(Message.id)).where(
+                    Message.tenant_id == tenant_id, Message.direction == "INBOUND"
+                )
+            ) or 0
+            total_outbound = await db.scalar(
+                select(func.count(Message.id)).where(
+                    Message.tenant_id == tenant_id, Message.direction == "OUTBOUND"
+                )
+            ) or 0
+            active_customers = await db.scalar(
+                select(func.count(Customer.id)).where(Customer.tenant_id == tenant_id)
+            ) or 0
 
         metrics = DashboardMetrics(
             tenant_id=tenant_id,
@@ -135,20 +197,20 @@ class DashboardService:
             total_outbound=total_outbound,
             active_workers_count=len(workers_list),
             active_customers_count=active_customers,
-            pending_approvals_count=0
+            pending_approvals_count=0,
         )
 
         filter_applied = {
-            "worker_id": worker_id,
+            "worker_id": effective_worker_id,
             "customer_id": customer_id,
             "customer_phone": customer_phone,
             "limit": limit,
-            "offset": offset
+            "offset": offset,
         }
 
         return DashboardFeedResponse(
             metrics=metrics,
             workers=worker_summaries,
             messages=message_items,
-            filter_applied=filter_applied
+            filter_applied=filter_applied,
         )

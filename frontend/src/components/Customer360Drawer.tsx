@@ -64,7 +64,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
           </span>
         </div>
         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/10 text-blue-300 border border-blue-500/20">
-          Jaipur B2B Master
+          Customer Master
         </span>
       </div>
 

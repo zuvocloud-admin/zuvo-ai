@@ -46,6 +46,10 @@ class WhatsAppSettings(BaseSettings):
 class SecuritySettings(BaseSettings):
     require_hmac_verification: bool = False
     allowed_origins: List[str] = ["*"]
+    jwt_secret_key: str = "dev-insecure-jwt-secret-change-in-production-zuvo-2026"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 720  # 12 hours
+    token_encryption_key: Optional[str] = None
 
 
 class Settings(BaseSettings):
@@ -117,6 +121,18 @@ class Settings(BaseSettings):
         hmac_env = os.getenv("REQUIRE_HMAC_VERIFICATION")
         if hmac_env is not None:
             config_data.setdefault("security", {})["require_hmac_verification"] = hmac_env.lower() in ("true", "1", "yes")
+
+        jwt_secret_env = os.getenv("JWT_SECRET_KEY")
+        if jwt_secret_env:
+            config_data.setdefault("security", {})["jwt_secret_key"] = jwt_secret_env
+
+        jwt_exp_env = os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES")
+        if jwt_exp_env and jwt_exp_env.isdigit():
+            config_data.setdefault("security", {})["access_token_expire_minutes"] = int(jwt_exp_env)
+
+        tok_enc_env = os.getenv("TOKEN_ENCRYPTION_KEY")
+        if tok_enc_env:
+            config_data.setdefault("security", {})["token_encryption_key"] = tok_enc_env
 
         return cls(**config_data)
 

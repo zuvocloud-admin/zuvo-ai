@@ -49,7 +49,7 @@ export const GateG6FilterBar: React.FC<GateG6FilterBarProps> = ({
           </div>
           <div>
             <h2 className="text-sm font-bold text-white tracking-tight flex items-center gap-2">
-              <span>Gate G6 Operations Engine</span>
+              <span>Multi-Line Operations Filter</span>
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
                 Multi-Worker & Customer 360°
               </span>

@@ -1,21 +1,21 @@
-import React, { useState } from 'react';
-import { 
-  X, 
-  SmartphoneNfc, 
-  Send, 
-  Sparkles, 
-  CheckCircle2, 
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  X,
+  SmartphoneNfc,
+  Send,
+  CheckCircle2,
   AlertCircle,
   PhoneCall,
   User,
-  MessageSquare
+  MessageSquare,
 } from 'lucide-react';
-import { WhatsAppLineInfo } from '../types';
+import { CustomerRecord, WhatsAppLineInfo } from '../types';
 
 interface SimulationModalProps {
   isOpen: boolean;
   onClose: () => void;
   lines: WhatsAppLineInfo[];
+  customers: CustomerRecord[];
   onSimulate: (payload: {
     phone_number_id: string;
     sender_phone: string;
@@ -28,44 +28,74 @@ export const SimulationModal: React.FC<SimulationModalProps> = ({
   isOpen,
   onClose,
   lines,
+  customers,
   onSimulate,
 }) => {
-  if (!isOpen) return null;
-
-  const [selectedPnId, setSelectedPnId] = useState<string>(lines[0]?.meta_phone_number_id || '1312713255253790');
-  const [senderPhone, setSenderPhone] = useState('+919414099999');
-  const [senderName, setSenderName] = useState('Sharma Traders (Jaipur)');
-  const [messageText, setMessageText] = useState('20mm CPVC pipe ke 50 box kal subah bhej do urgent.');
+  const [selectedPnId, setSelectedPnId] = useState<string>('');
+  const [senderPhone, setSenderPhone] = useState('');
+  const [senderName, setSenderName] = useState('');
+  const [messageText, setMessageText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [result, setResult] = useState<{ success: boolean; message: string } | null>(null);
 
-  // Pre-configured B2B Distributor Scenarios
-  const scenarios = [
-    {
-      label: '📦 CPVC Pipe Order (Hinglish)',
-      customer: 'Sharma Traders (Jaipur)',
-      phone: '+919414099999',
-      text: '20mm CPVC pipe ke 50 box kal subah bhej do urgent.',
-    },
-    {
-      label: '💰 RTGS Payment Update',
-      customer: 'Khandelwal Sanitary Hub',
-      phone: '+919414088888',
-      text: 'Purane bill ka payment RTGS kar diya hai ₹1.1 Lakh.',
-    },
-    {
-      label: '🔍 Jaguar Divertor Quote Inquiry',
-      customer: 'Sharma Traders (Jaipur)',
-      phone: '+919414099999',
-      text: 'Suresh bhai, sample wale Jaguar divertor pasand aa gaye hain, rate bhejo.',
-    },
-    {
-      label: '🚚 Vehicle Dispatch Logistics',
-      customer: 'Rajputana Electricals & Pipes',
-      phone: '+919414077777',
-      text: 'Mukesh ji, vehicle RJ-14 kab tak dispatch hoga?',
-    },
-  ];
+  const scenarios = useMemo(() => {
+    const pickCustomer = (idx: number, fallbackName: string, fallbackPhone: string) => {
+      const c = customers[idx % customers.length];
+      return c
+        ? { name: c.company_name, phone: c.primary_phone }
+        : { name: fallbackName, phone: fallbackPhone };
+    };
+    const activeLine = lines.find((l) => l.meta_phone_number_id === selectedPnId) || lines[0];
+    const staffFirst = activeLine?.assigned_worker?.split(' ')[0] || 'Team';
+
+    const c0 = pickCustomer(0, 'Demo Customer A', '+919800000001');
+    const c1 = pickCustomer(1, 'Demo Customer B', '+919800000002');
+    const c2 = pickCustomer(2, 'Demo Customer C', '+919800000003');
+    const c3 = pickCustomer(3, 'Demo Customer D', '+919800000004');
+
+    return [
+      {
+        label: '📦 New Order Request',
+        customer: c0.name,
+        phone: c0.phone,
+        text: 'Please confirm availability and book our order for delivery this week.',
+      },
+      {
+        label: '💰 Payment / Advance Update',
+        customer: c1.name,
+        phone: c1.phone,
+        text: 'Advance payment transfer kar diya hai via RTGS, please share receipt.',
+      },
+      {
+        label: '🔍 Quote / Price Inquiry',
+        customer: c2.name,
+        phone: c2.phone,
+        text: `${staffFirst}, selected options pasand aa gaye hain. Please best quote aur timeline bhejo.`,
+      },
+      {
+        label: '🚚 Delivery / Dispatch Status',
+        customer: c3.name,
+        phone: c3.phone,
+        text: 'Hamari order delivery kab tak dispatch hogi? Please update.',
+      },
+    ];
+  }, [customers, lines, selectedPnId]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (!selectedPnId && lines.length > 0) {
+      setSelectedPnId(lines[0].meta_phone_number_id);
+    }
+    if (!senderName && !senderPhone && customers.length > 0) {
+      setSenderName(customers[0].company_name);
+      setSenderPhone(customers[0].primary_phone);
+    }
+    if (!messageText) {
+      setMessageText('Please confirm availability and book our order for delivery this week.');
+    }
+  }, [isOpen, lines, customers, selectedPnId, senderName, senderPhone, messageText]);
+
+  if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,7 +105,7 @@ export const SimulationModal: React.FC<SimulationModalProps> = ({
       setIsSubmitting(true);
       setResult(null);
       await onSimulate({
-        phone_number_id: selectedPnId,
+        phone_number_id: selectedPnId || lines[0]?.meta_phone_number_id || '',
         sender_phone: senderPhone.trim(),
         sender_name: senderName.trim(),
         message_text: messageText.trim(),
@@ -103,7 +133,7 @@ export const SimulationModal: React.FC<SimulationModalProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">Inbound WhatsApp Simulator</h3>
-              <p className="text-xs text-slate-400">Test Gate G6 AI routing & entity extraction</p>
+              <p className="text-xs text-slate-400">Test multi-line WhatsApp routing & Customer 360° view</p>
             </div>
           </div>
           <button
@@ -119,7 +149,7 @@ export const SimulationModal: React.FC<SimulationModalProps> = ({
           {/* Quick Presets */}
           <div className="space-y-1.5">
             <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-              Quick B2B Trading Presets:
+              Quick Scenario Presets:
             </label>
             <div className="grid grid-cols-2 gap-2">
               {scenarios.map((sc, idx) => (
@@ -162,13 +192,13 @@ export const SimulationModal: React.FC<SimulationModalProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-300 flex items-center gap-1">
-                <User className="h-3 w-3 text-blue-400" /> Party / Customer:
+                <User className="h-3 w-3 text-blue-400" /> Customer / Party:
               </label>
               <input
                 type="text"
                 value={senderName}
                 onChange={(e) => setSenderName(e.target.value)}
-                placeholder="e.g. Sharma Traders"
+                placeholder="e.g. Customer Name"
                 className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
               />
             </div>
@@ -180,7 +210,7 @@ export const SimulationModal: React.FC<SimulationModalProps> = ({
                 type="text"
                 value={senderPhone}
                 onChange={(e) => setSenderPhone(e.target.value)}
-                placeholder="+919414099999"
+                placeholder="+919800000000"
                 className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
               />
             </div>

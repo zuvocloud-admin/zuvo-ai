@@ -1,0 +1,13 @@
+{
+  "region": "ap-south-1",
+  "account_id": "278138400690",
+  "image_tag": "9b23d1ae77e1",
+  "app_url": "https://d31q1d06h8en6j.cloudfront.net",
+  "health_url": "https://d31q1d06h8en6j.cloudfront.net/api/v1/health",
+  "webhook_url": "https://d31q1d06h8en6j.cloudfront.net/api/v1/whatsapp/webhook",
+  "alb_url": "http://zuvo-ai-alb-245402901.ap-south-1.elb.amazonaws.com",
+  "cloudfront_distribution_id": "E12RIZL8QGSUTF",
+  "ecs_cluster": "zuvo-ai-cluster",
+  "rds_endpoint": "zuvo-ai-pg.c7im6e8o86h4.ap-south-1.rds.amazonaws.com",
+  "redis_endpoint": "zuvo-ai-redis.axexwu.0001.aps1.cache.amazonaws.com"
+}

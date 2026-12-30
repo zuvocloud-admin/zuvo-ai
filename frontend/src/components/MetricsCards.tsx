@@ -87,7 +87,7 @@ export const MetricsCards: React.FC<MetricsCardsProps> = ({ metrics, customers }
           <span className="text-xs text-slate-400 font-medium">active lines</span>
         </div>
         <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
-          <span>Gate G6 Isolation</span>
+          <span>Worker Isolation</span>
           <span className="text-purple-400 font-semibold">Attributed</span>
         </div>
       </div>

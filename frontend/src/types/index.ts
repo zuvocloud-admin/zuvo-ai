@@ -1,3 +1,5 @@
+export type UserRole = 'OWNER' | 'MANAGER' | 'WORKER';
+
 export interface TenantInfo {
   tenant_id: string;
   business_name: string;
@@ -9,10 +11,31 @@ export interface TenantInfo {
 export interface WhatsAppLineInfo {
   number_id: string;
   meta_phone_number_id: string;
+  waba_id?: string | null;
   display_phone_number: string;
   assigned_worker: string;
   worker_id: string | null;
   status: string;
+  has_custom_token?: boolean;
+}
+
+export interface AuthUser {
+  user_id: string;
+  tenant_id: string;
+  tenant_name: string;
+  tenant_city: string;
+  full_name: string;
+  email: string | null;
+  phone_number: string;
+  role: UserRole;
+  designation: string | null;
+  assigned_lines: WhatsAppLineInfo[];
+}
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: string;
+  user: AuthUser;
 }
 
 export interface WorkerSummary {
@@ -89,4 +112,36 @@ export interface HealthStatus {
     redis_cache: string;
     meta_cloud_api: string;
   };
+}
+
+export interface RegisterBusinessPayload {
+  business_name: string;
+  city?: string;
+  state?: string;
+  owner_name: string;
+  phone_number: string;
+  email?: string;
+  password: string;
+}
+
+export interface TeamMemberInfo {
+  user_id: string;
+  full_name: string;
+  email: string | null;
+  phone_number: string;
+  role: UserRole;
+  designation: string | null;
+  is_active: boolean;
+  assigned_lines_count: number;
+  last_login_at: string | null;
+}
+
+export interface ManagedWhatsAppLine extends WhatsAppLineInfo {
+  display_name?: string | null;
+  is_placeholder?: boolean;
+}
+
+export interface TeamOverviewResponse {
+  members: TeamMemberInfo[];
+  whatsapp_lines: ManagedWhatsAppLine[];
 }

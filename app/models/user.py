@@ -11,10 +11,13 @@ class User(Base):
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     tenant_id = Column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
     full_name = Column(String(150), nullable=False)
+    email = Column(String(255), nullable=True, unique=True, index=True)
     phone_number = Column(String(20), nullable=False)
+    password_hash = Column(String(255), nullable=True)
     role = Column(String(30), default="WORKER")  # OWNER, MANAGER, WORKER
-    designation = Column(String(100), nullable=True)  # e.g., Counter Sales, Field Sales, Godown Dispatch
+    designation = Column(String(100), nullable=True)  # e.g., Showroom Sales, Custom Orders, Dispatch
     is_active = Column(Boolean, default=True)
+    last_login_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     # Relationships

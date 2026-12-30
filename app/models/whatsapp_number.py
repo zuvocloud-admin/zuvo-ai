@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import Column, String, DateTime, ForeignKey
+from sqlalchemy import Column, String, Text, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
@@ -16,6 +16,8 @@ class WhatsAppNumber(Base):
     tenant_id = Column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
     assigned_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     meta_phone_number_id = Column(String(50), nullable=False, unique=True, index=True)
+    waba_id = Column(String(64), nullable=True, index=True)
+    access_token_encrypted = Column(Text, nullable=True)  # Optional per-WABA token (Fernet encrypted)
     display_phone_number = Column(String(20), nullable=False)
     display_name = Column(String(100), nullable=True)
     status = Column(String(20), default="ACTIVE")  # ACTIVE, PAUSED, REVOKED
