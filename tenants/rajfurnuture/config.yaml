@@ -1,0 +1,55 @@
+# Tenant bundle: Rajfurnuture (live pilot tenant in Jaipur, Rajasthan).
+# Matches the live tenant ID & Meta Phone Number IDs configured on https://zuvoone.in.
+# Default AI reply mode: Draft / Human Approval first (per rollout decision).
+tenant:
+  id: 25415231-6d50-4435-9248-19e27299a369
+  slug: rajfurnuture
+  name: Rajfurnuture
+  city: Jaipur
+  industry: furniture_retail
+  timezone: Asia/Kolkata
+  currency: INR
+  languages: [hinglish, hindi, english]
+  plan: pilot
+  monthly_ai_budget_inr: 500
+
+numbers:
+  - { meta_phone_number_id: "1442244618982880", display: "+918058692427", label: Rajesh Saini, purpose: sales, default_worker: rajesh-owner, waba_id: "1486325347025524" }
+  - { meta_phone_number_id: "109171508929656", display: "+919916395385", label: Jitendra Saini (Alpha), purpose: sales, default_worker: jitendra-sales, waba_id: "107071692475812" }
+
+workers:
+  - { key: rajesh-owner, name: Rajesh Saini, role: OWNER, email: rajeshpushp94@gmail.com }
+  - { key: jitendra-sales, name: Jitendra Saini, role: SALES_WORKER, email: jitendra@rajfurnuture.local }
+
+business_hours: { days: Mon-Sat, open: "10:30", close: "20:30" }
+
+ai:
+  persona: Helpful, polite sales advisor for Rajfurnuture in Jaipur
+  confidence_threshold: 0.75
+  tier0_keywords: [hi, hello, hii, namaste, ok, okay, thanks, thank you, dhanyawad, "👍"]
+
+lead:
+  qualify_fields: [interest, budget, timeline, location]
+  interests: [Sofa, Bed, Dining table, Wardrobe, Custom furniture, Service inquiry]
+  dormant_after_days: 21
+
+followups:
+  - { id: no_reply_nudge, when: no_reply, after: 24h, max: 2, mode: draft, text: "Hi {customer_name}, just checking in — do you need more details or photos for {interest}?" }
+  - { id: visit_reminder, when: visit_planned, before: 18h, mode: draft, text: "Hi {customer_name}, looking forward to your visit on {visit_when}." }
+  - { id: post_visit, when: visited, after: 3h, mode: draft, text: "Thanks for visiting us, {customer_name}! Would you like a final quote for {interest}?" }
+
+pricing:
+  source: pricing.csv
+  answer_mode: draft
+  confidence_auto_min: 0.85
+  always_approval_if: [discount_request, price_missing, multiple_matches]
+  disclaimer: "Prices are indicative{valid_until_text}. Final quote is confirmed by our team."
+
+agent:
+  replies: { price: draft, faq: draft, visit_ack: draft, greeting: draft, general: "off" }
+  greeting_text: "Namaste! Welcome to Rajfurnuture, Jaipur. How can we help you today?"
+  visit_ack_text: "Thank you! We have noted your visit for {visit_when}."
+  address: "Jaipur, Rajasthan"
+
+approvals: { sla_minutes: 30, on_timeout: send_holding_reply }
+learning: { enabled: true, min_examples_before_auto: 5, auto_promote_rate: 0.9 }

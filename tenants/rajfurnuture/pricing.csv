@@ -1,0 +1,3 @@
+sku,name,category,attrs,price,price_min,price_max,unit,tax_included,valid_until,aliases,notes
+SAMPLE-SOFA-3S,3 Seater Sofa (Placeholder),Sofa,"{}",,,,unit,true,,sofa|3 seater,Update with real pricing in Settings
+SAMPLE-BED-KING,King Size Bed (Placeholder),Bed,"{}",,,,unit,true,,bed|king bed,Update with real pricing in Settings
