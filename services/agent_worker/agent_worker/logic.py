@@ -71,16 +71,56 @@ def threshold_for(cfg: TenantConfig, task: str) -> float:
     return cfg.ai.confidence_threshold
 
 
+def _norm_answer(text: Optional[str]) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip())
+
+
+def _example_similarity(question: str, ex: dict) -> float:
+    s = similarity(question, ex.get("question_text", ""))
+    return min(1.0, s * (1.05 if ex.get("weight", 1) > 1 else 1.0))
+
+
 def best_example(question: str, topic_prefix: str, examples: Sequence[dict]) -> Optional[tuple[dict, float]]:
     best = None
     for ex in examples:
         if not ex.get("answer_text") or not str(ex.get("topic", "")).startswith(topic_prefix):
             continue
-        s = similarity(question, ex.get("question_text", ""))
-        s = min(1.0, s * (1.05 if ex.get("weight", 1) > 1 else 1.0))
+        s = _example_similarity(question, ex)
         if best is None or s > best[1]:
             best = (ex, s)
     return best
+
+
+def scenario_approval_count(question: str, answer: str, topic_prefix: str, skus: Sequence[str],
+                            examples: Sequence[dict], *, demote_on_reject: bool = True) -> int:
+    """Count consecutive newest-first approvals (APPROVED or EDITED) matching the same question/answer.
+
+    Stops at the most recent matching REJECTED row when demote_on_reject is enabled so a rejection
+    immediately resets the scenario back to requiring human approval.
+    """
+    want_answer = _norm_answer(answer)
+    if not question or not want_answer:
+        return 0
+    want_skus = set(skus or ())
+    count = 0
+    for ex in examples:
+        if not str(ex.get("topic", "")).startswith(topic_prefix):
+            continue
+        if _example_similarity(question, ex) < EXAMPLE_REUSE_MIN:
+            continue
+        outcome = ex.get("outcome")
+        if outcome == "REJECTED":
+            if demote_on_reject:
+                break
+            continue
+        if outcome not in ("APPROVED", "EDITED") or not ex.get("active", True):
+            continue
+        if _norm_answer(ex.get("answer_text")) != want_answer:
+            continue
+        if topic_prefix == "price:" and set(ex.get("price_item_skus") or ()) != want_skus:
+            continue
+        count += 1
+    return count
 
 
 def _valid_until_text(items: Sequence[dict]) -> str:

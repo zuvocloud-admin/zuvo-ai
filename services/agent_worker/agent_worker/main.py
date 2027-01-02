@@ -42,7 +42,7 @@ from zuvo_common.usage import cost_inr, month_spend_inr, record_usage
 
 from .drafter import Drafter, guard
 from .logic import (Proposal, choose_task, decide, faq_proposal, mode_for, price_proposal, render, run_diagnostics,
-                    run_outcome)
+                    run_outcome, scenario_approval_count)
 
 log = get_logger("agent-worker")
 ACTOR = "agent"
@@ -108,6 +108,22 @@ class AgentWorker:
         return bool(await s.scalar(select(AutonomyStat.auto_enabled).where(
             AutonomyStat.tenant_id == tenant_id, AutonomyStat.task == task, AutonomyStat.topic == topic)))
 
+    async def _scenario_approval_count(self, s: AsyncSession, tenant_id: str, task: str, topic_prefix: str,
+                                       question: str, answer: str, skus: list[str], *,
+                                       demote_on_reject: bool) -> int:
+        rows = (await s.execute(
+            select(LearnedExample).where(
+                LearnedExample.tenant_id == tenant_id,
+                LearnedExample.task == task,
+                LearnedExample.topic.startswith(topic_prefix),
+                LearnedExample.outcome.in_(("APPROVED", "EDITED", "REJECTED")),
+            ).order_by(LearnedExample.created_at.desc()).limit(200)
+        )).scalars().all()
+        items = [{"topic": r.topic, "question_text": r.question_text, "answer_text": r.answer_text,
+                  "price_item_skus": r.price_item_skus or [], "weight": r.weight, "outcome": r.outcome,
+                  "active": r.active} for r in rows]
+        return scenario_approval_count(question, answer, topic_prefix, skus, items, demote_on_reject=demote_on_reject)
+
     async def _within_window(self, s: AsyncSession, number_id: str, customer_id: str) -> bool:
         last = await s.scalar(select(Conversation.last_inbound_at).where(
             Conversation.whatsapp_number_id == number_id, Conversation.customer_id == customer_id))
@@ -155,7 +171,17 @@ class AgentWorker:
                         message_id: Optional[str], lead: Optional[Lead], customer: Customer, number_id: str,
                         intent: Optional[str], question: Optional[str], usage: Optional[dict] = None,
                         diag: Optional[dict] = None) -> list[tuple[str, Envelope]]:
-        auto_ok = await self._auto_enabled(s, env.tenant_id, p.task, p.topic)
+        if p.retrieved.get("example_id") and question:
+            approved_count = await self._scenario_approval_count(
+                s, env.tenant_id, p.task, f"{p.task}:", question, p.text, list(p.retrieved.get("skus") or []),
+                demote_on_reject=cfg.learning.demote_on_reject,
+            )
+            p.retrieved["scenario_approvals"] = approved_count
+            p.retrieved["auto_source"] = "scenario"
+            auto_ok = approved_count >= cfg.learning.min_examples_before_auto
+        else:
+            p.retrieved["auto_source"] = "topic"
+            auto_ok = await self._auto_enabled(s, env.tenant_id, p.task, p.topic)
         decision, reasons = decide(cfg, p, mode, flagged=flagged, topic_auto_enabled=auto_ok)
         line = self.routing.line_by_id(number_id)
         if line is None:

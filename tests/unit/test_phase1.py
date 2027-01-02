@@ -145,6 +145,43 @@ def test_learning_gate_promotes_and_demotes():
     assert not s.auto_enabled  # 3/5 approved < 90%
 
 
+def test_scenario_approval_count_promotes_on_sixth_and_resets_on_reject(furniture):
+    from agent_worker.logic import Proposal, decide, scenario_approval_count
+
+    q = "Can I customize the furniture size?"
+    ans = "Yes! We offer customized furniture sizes according to your requirements."
+    # Newest-first order matches DB query: 1 initial EDITED + 4 APPROVED unchanged = 5 approvals total.
+    examples = [
+        {"topic": "faq:unknown", "question_text": q, "answer_text": ans, "outcome": "APPROVED", "active": True, "weight": 1.0},
+        {"topic": "faq:unknown", "question_text": q, "answer_text": ans, "outcome": "APPROVED", "active": True, "weight": 1.0},
+        {"topic": "faq:unknown", "question_text": q, "answer_text": ans, "outcome": "APPROVED", "active": True, "weight": 1.0},
+        {"topic": "faq:unknown", "question_text": q, "answer_text": ans, "outcome": "APPROVED", "active": True, "weight": 1.0},
+        {"topic": "faq:unknown", "question_text": q, "answer_text": ans, "outcome": "EDITED", "active": True, "weight": 2.0},
+    ]
+    # Unrelated question/answer in the same faq:unknown topic must not affect the count.
+    noise = {"topic": "faq:unknown", "question_text": "Can I pay in instalments?", "answer_text": "Contact sales.",
+             "outcome": "REJECTED", "active": False, "weight": 1.0}
+    cfg = furniture.config
+    # First 4 approvals -> still pending approval on the 5th occurrence.
+    c4 = scenario_approval_count(q, ans, "faq:", (), [noise, *examples[1:]])
+    assert c4 == 4
+    d5, r5 = decide(cfg, Proposal("faq", "faq:unknown", ans, 0.95), "auto", flagged=False,
+                    topic_auto_enabled=c4 >= cfg.learning.min_examples_before_auto)
+    assert d5 == "PENDING_APPROVAL" and r5 == ["learning_gate"]
+    # 5 approvals -> 6th occurrence auto-sends.
+    c5 = scenario_approval_count(q, ans, "faq:", (), [noise, *examples])
+    assert c5 == 5
+    d6, r6 = decide(cfg, Proposal("faq", "faq:unknown", ans, 0.95), "auto", flagged=False,
+                    topic_auto_enabled=c5 >= cfg.learning.min_examples_before_auto)
+    assert d6 == "AUTO_SENT" and r6 == []
+    # A newer rejection on the same question resets the count to 0.
+    rej = {"topic": "faq:unknown", "question_text": q, "answer_text": None, "outcome": "REJECTED", "active": False, "weight": 1.0}
+    assert scenario_approval_count(q, ans, "faq:", (), [rej, *examples]) == 0
+    # Disabled examples are excluded from the count.
+    disabled = [{**examples[0], "active": False}, *examples[1:]]
+    assert scenario_approval_count(q, ans, "faq:", (), disabled) == 4
+
+
 def test_edit_distance():
     assert edit_distance("kitten", "sitting") == 3
     assert edit_distance("same", "same") == 0

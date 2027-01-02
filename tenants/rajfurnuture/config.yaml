@@ -1,6 +1,6 @@
 # Tenant bundle: Rajfurnuture (live pilot tenant in Jaipur, Rajasthan).
 # Matches the live tenant ID & Meta Phone Number IDs configured on https://zuvoone.in.
-# Default AI reply mode: Draft / Human Approval first (per rollout decision).
+# Default AI reply mode: price/visit_ack/greeting stay in Draft; faq auto-sends once approved 5 times (learning gate).
 tenant:
   id: 25415231-6d50-4435-9248-19e27299a369
   slug: rajfurnuture
@@ -46,7 +46,7 @@ pricing:
   disclaimer: "Prices are indicative{valid_until_text}. Final quote is confirmed by our team."
 
 agent:
-  replies: { price: draft, faq: draft, visit_ack: draft, greeting: draft, general: "off" }
+  replies: { price: draft, faq: auto, visit_ack: draft, greeting: draft, general: "off" }
   greeting_text: "Namaste! Welcome to Rajfurnuture, Jaipur. How can we help you today?"
   visit_ack_text: "Thank you! We have noted your visit for {visit_when}."
   address: "Jaipur, Rajasthan"
